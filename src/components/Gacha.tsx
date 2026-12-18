@@ -7,6 +7,7 @@ import {
   type BadgeShape,
   PACK_CONFIGS,
 } from '@/store/useShowcaseStore';
+import { useChainStore } from '@/store/useChainStore';
 import PackTierSelector from './gacha/PackTierSelector';
 import AffiliationBiasSelector from './gacha/AffiliationBiasSelector';
 import UnsealAltar from './gacha/UnsealAltar';
@@ -33,6 +34,8 @@ export default function GachaShrine({
   const buyPacks = useShowcaseStore((state) => state.buyPacks);
   const delayCurve = useShowcaseStore((state) => state.gachaDelayCurve);
   const openingMode = useShowcaseStore((state) => state.gachaOpeningMode);
+  const chainMode = useChainStore((state) => state.mode);
+  const onchainBuyPacks = useChainStore((state) => state.onchainBuyPacks);
 
   const [internalPackType, setInternalPackType] = useState<PackType>('explorer');
   const activePackType = controlledPackType ?? internalPackType;
@@ -78,8 +81,16 @@ export default function GachaShrine({
     }
   }, [ownedCount, batchCount, isOpeningActive]);
 
-  const handleQuickBuyAndOpen = () => {
+  const handleQuickBuyAndOpen = async () => {
     if (inkBalance < currentConfig.cost) return;
+    if (chainMode === 'sepolia') {
+      const bought = await onchainBuyPacks(activePackType, 1);
+      if (bought) {
+        setBatchCount(1);
+        setIsOpeningActive(true);
+      }
+      return;
+    }
     const bought = buyPacks(activePackType, 1);
     if (bought) {
       setBatchCount(1);

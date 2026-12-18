@@ -1,14 +1,17 @@
 // src/components/dashboard/DashboardHeader.tsx
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Gift, Droplet, Radio, Clock, Flame } from 'lucide-react';
+import { Gift, Droplet, Radio, Clock, Flame, Link2, Loader2 } from 'lucide-react';
 import { BrandRelicIcon } from '@/components/ui/ReliquaryIcons';
 import { Button } from '@/components/ui/button';
 import { TIER_THEMES, SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 import { useFeedStore } from '@/store/useFeedStore';
 import { useShowcaseStore } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
+import { useChainStore } from '@/store/useChainStore';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
+import { truncateAddress } from '@/lib/starknet/evmSessionWallet';
+import StarknetWalletModal from '@/components/starknet/StarknetWalletModal';
 
 interface DashboardHeaderProps {
   currentDay: number;
@@ -34,7 +37,20 @@ export default function DashboardHeader({
   const dailyQuests = useQuestStore((state) => state.dailyQuests);
   const weeklyQuests = useQuestStore((state) => state.weeklyQuests);
 
+  const chainMode = useChainStore((state) => state.mode);
+  const starknetAddress = useChainStore((state) => state.starknetAddress);
+  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const refreshAccountAndState = useChainStore((state) => state.refreshAccountAndState);
+
   const [epochTimeRemaining, setEpochTimeRemaining] = useState<string>('');
+  const [isWalletOpen, setIsWalletOpen] = useState<boolean>(false);
+
+  // Sync Starknet Sepolia state on initial load when Sepolia mode is active
+  useEffect(() => {
+    if (chainMode === 'sepolia' && starknetAddress) {
+      void refreshAccountAndState();
+    }
+  }, [chainMode, starknetAddress, refreshAccountAndState]);
 
   // Total unclaimed rewards across Daily/Weekly quests, Daily Faucet, and Seasonal Calendar
   const totalUnclaimedRewards = useMemo(() => {
@@ -69,7 +85,7 @@ export default function DashboardHeader({
         `${epHours.toString().padStart(2, '0')}:${epMinutes.toString().padStart(2, '0')}:${epSeconds.toString().padStart(2, '0')}`
       );
 
-      if (msRemainingInEpoch < 1000) {
+      if (msRemainingInEpoch < 1000 && chainMode === 'sandbox') {
         advanceDay();
       }
     };
@@ -77,7 +93,7 @@ export default function DashboardHeader({
     updateEpochTimer();
     const interval = setInterval(updateEpochTimer, 1000);
     return () => clearInterval(interval);
-  }, [advanceDay]);
+  }, [advanceDay, chainMode]);
 
   // Duplicate events array to form a continuous, seamless loop
   const displayEvents = events.length > 0 ? [...events, ...events] : [];
@@ -150,8 +166,34 @@ export default function DashboardHeader({
           </div>
         </div>
 
-        {/* 3. Right Zone: Compact Droplet Balance Pill + Desktop-Only Rewards Trigger */}
-        <div className="flex items-center justify-end gap-2 lg:gap-3 shrink-0">
+        {/* 3. Right Zone: Network/Wallet Pill + Compact Droplet Balance Pill + Desktop-Only Rewards Trigger */}
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2 lg:gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsWalletOpen(true)}
+            title="Switch Sandbox / Starknet Sepolia or Connect EVM Wallet"
+            className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3 rounded-xl border flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer active:scale-95 shrink-0 ${
+              chainMode === 'sepolia'
+                ? 'border-emerald-700/60 bg-emerald-950/45 text-emerald-200 hover:border-emerald-500/80'
+                : `${CONTROL_THEMES.chipIdle}`
+            }`}
+          >
+            {chainTxStatus === 'submitting' || chainTxStatus === 'signing' ? (
+              <Loader2 size={12} className="animate-spin text-emerald-400 shrink-0" />
+            ) : chainMode === 'sepolia' ? (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+            ) : (
+              <Link2 size={12} className="text-neutral-400 shrink-0" />
+            )}
+            <span className="whitespace-nowrap hidden sm:inline">
+              {chainMode === 'sepolia'
+                ? starknetAddress
+                  ? truncateAddress(starknetAddress)
+                  : 'Sepolia'
+                : 'Sandbox'}
+            </span>
+          </button>
+
           <div
             title="Available Currency"
             className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3.5 lg:px-4 ${SURFACE_THEMES.pillRecessed} flex items-center gap-1.5 select-none shrink-0`}
@@ -249,6 +291,7 @@ export default function DashboardHeader({
           </div>
         </div>
       </div>
+      <StarknetWalletModal isOpen={isWalletOpen} onClose={() => setIsWalletOpen(false)} />
     </>
   );
 }

@@ -1,0 +1,792 @@
+use crate::types::{PackStash, PlayerState, ShowcaseGrid};
+use starknet::ContractAddress;
+use starknet::eth_address::EthAddress;
+
+#[derive(Drop, Serde, PartialEq, Debug)]
+pub struct PlayerSnapshot {
+    pub state: PlayerState,
+    pub showcase: ShowcaseGrid,
+    pub pack_stash: PackStash,
+    pub daily_showcase_yield: u64,
+    pub current_season_day: u8,
+    pub showcase_owner: ContractAddress,
+}
+
+#[starknet::interface]
+pub trait ILootShowcase<TContractState> {
+    fn get_season_info(self: @TContractState) -> (u64, u64, u8, felt252);
+    fn is_evm_aligned(self: @TContractState, evm_address: EthAddress) -> bool;
+    fn get_player_snapshot(self: @TContractState, player: ContractAddress) -> PlayerSnapshot;
+    fn get_showcase_yield(self: @TContractState, player: ContractAddress) -> u64;
+    fn get_badge_balances(self: @TContractState, player: ContractAddress) -> Array<(u16, u32)>;
+
+    // ERC-1155 Tradable Badge Interface
+    fn balance_of(self: @TContractState, account: ContractAddress, id: u256) -> u256;
+    fn balance_of_batch(
+        self: @TContractState, accounts: Span<ContractAddress>, ids: Span<u256>,
+    ) -> Array<u256>;
+    fn is_approved_for_all(
+        self: @TContractState, account: ContractAddress, operator: ContractAddress,
+    ) -> bool;
+    fn set_approval_for_all(ref self: TContractState, operator: ContractAddress, approved: bool);
+    fn safe_transfer_from(
+        ref self: TContractState,
+        from: ContractAddress,
+        to: ContractAddress,
+        id: u256,
+        value: u256,
+        data: Span<felt252>,
+    );
+
+    // Showcase ERC-721 Ownership & Day-50 Unlock
+    fn owner_of_showcase(self: @TContractState, token_id: u256) -> ContractAddress;
+    fn transfer_showcase(ref self: TContractState, to: ContractAddress, token_id: u256);
+
+    // Core Gameplay Actions
+    fn align_evm_wallet(
+        ref self: TContractState,
+        evm_address: EthAddress,
+        sig_r: u256,
+        sig_s: u256,
+        y_parity: bool,
+        mult_bps: u16,
+        starter_ink: u64,
+        starter_exp: u32,
+        starter_adv: u32,
+        starter_deg: u32,
+        merkle_proof: Span<felt252>,
+    );
+    fn claim_daily_faucet(ref self: TContractState) -> u64;
+    fn claim_calendar_day(ref self: TContractState, day: u8);
+    fn buy_packs(ref self: TContractState, pack_type: u8, count: u32);
+    fn open_packs_batch(
+        ref self: TContractState, pack_type: u8, count: u32, bias: u8,
+    ) -> Array<u16>;
+    fn forge_badges(ref self: TContractState, b1: u16, b2: u16, b3: u16) -> u16;
+    fn forge_batch(ref self: TContractState, recipes: Span<(u16, u16, u16)>) -> Array<u16>;
+    fn inscribe_slot(ref self: TContractState, slot_id: u8, badge_id: u16);
+
+    // Owner Admin
+    fn set_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
+}
+
+#[starknet::contract]
+pub mod LootShowcase {
+    use core::dict::Felt252Dict;
+    use core::num::traits::Zero;
+    use core::poseidon::poseidon_hash_span;
+    use starknet::eth_address::EthAddress;
+    use starknet::storage::{
+        Map, StorageMapReadAccess, StorageMapWriteAccess, StoragePointerReadAccess,
+        StoragePointerWriteAccess,
+    };
+    use starknet::{
+        ContractAddress, get_block_timestamp, get_caller_address, get_tx_info,
+    };
+    use crate::alignment::{
+        compute_eligibility_leaf, verify_evm_alignment_signature, verify_poseidon_merkle_proof,
+    };
+    use crate::forge::resolve_forge_recipe;
+    use crate::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id, validate_pack_bias};
+    use crate::synergy::{calculate_claimable_yield, set_showcase_slot};
+    use crate::types::{
+        BASE_FAUCET_INK, CALENDAR_DAYS, MAX_BATCH_SIZE, NUM_BADGE_IDS, PACK_ADVENTURER,
+        PACK_DEGEN, PACK_EXPLORER, PackStash, PlayerState, SEASON_DAYS, SEASON_DURATION_SECS,
+        SECONDS_PER_DAY, ShowcaseGrid, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE,
+        decode_badge_id, effective_holder_bps, encode_badge_id, get_inscribe_cost, get_pack_cost,
+        is_wildcard_id,
+    };
+    use super::PlayerSnapshot;
+
+    #[storage]
+    struct Storage {
+        owner: ContractAddress,
+        season_start_timestamp: u64,
+        season_end_timestamp: u64,
+        eligibility_merkle_root: felt252,
+        player_states: Map<ContractAddress, PlayerState>,
+        showcase_grids: Map<ContractAddress, ShowcaseGrid>,
+        pack_stashes: Map<ContractAddress, PackStash>,
+        forge_nonces: Map<ContractAddress, u64>,
+        badge_balances: Map<(ContractAddress, u16), u32>,
+        operator_approvals: Map<(ContractAddress, ContractAddress), bool>,
+        claimed_evm_addresses: Map<EthAddress, bool>,
+        showcase_transferred_owner: Map<u256, ContractAddress>,
+    }
+
+    #[event]
+    #[derive(Drop, starknet::Event)]
+    pub enum Event {
+        WalletAligned: WalletAligned,
+        FaucetClaimed: FaucetClaimed,
+        CalendarDayClaimed: CalendarDayClaimed,
+        PacksPurchased: PacksPurchased,
+        PacksOpened: PacksOpened,
+        BadgeForged: BadgeForged,
+        SlotInscribed: SlotInscribed,
+        BadgeTransferSingle: BadgeTransferSingle,
+        ApprovalForAll: ApprovalForAll,
+        ShowcaseTransferred: ShowcaseTransferred,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct WalletAligned {
+        #[key]
+        pub player: ContractAddress,
+        pub evm_address: EthAddress,
+        pub holder_mult_bps: u16,
+        pub starter_ink: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct FaucetClaimed {
+        #[key]
+        pub player: ContractAddress,
+        pub day: u8,
+        pub streak: u8,
+        pub total_claimed: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct CalendarDayClaimed {
+        #[key]
+        pub player: ContractAddress,
+        pub day: u8,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct PacksPurchased {
+        #[key]
+        pub player: ContractAddress,
+        pub pack_type: u8,
+        pub count: u32,
+        pub total_cost: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct PacksOpened {
+        #[key]
+        pub player: ContractAddress,
+        pub pack_type: u8,
+        pub count: u32,
+        pub bias: u8,
+        pub badge_ids: Span<u16>,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct BadgeForged {
+        #[key]
+        pub player: ContractAddress,
+        pub b1: u16,
+        pub b2: u16,
+        pub b3: u16,
+        pub output_badge_id: u16,
+        pub ink_cost: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct SlotInscribed {
+        #[key]
+        pub player: ContractAddress,
+        pub slot_id: u8,
+        pub badge_id: u16,
+        pub ink_cost: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct BadgeTransferSingle {
+        #[key]
+        pub operator: ContractAddress,
+        #[key]
+        pub from: ContractAddress,
+        #[key]
+        pub to: ContractAddress,
+        pub id: u256,
+        pub value: u256,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct ApprovalForAll {
+        #[key]
+        pub owner: ContractAddress,
+        #[key]
+        pub operator: ContractAddress,
+        pub approved: bool,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct ShowcaseTransferred {
+        #[key]
+        pub from: ContractAddress,
+        #[key]
+        pub to: ContractAddress,
+        pub token_id: u256,
+    }
+
+    #[constructor]
+    fn constructor(
+        ref self: ContractState,
+        owner: ContractAddress,
+        season_start_timestamp: u64,
+        eligibility_merkle_root: felt252,
+    ) {
+        self.owner.write(owner);
+        self.season_start_timestamp.write(season_start_timestamp);
+        self.season_end_timestamp.write(season_start_timestamp + SEASON_DURATION_SECS);
+        self.eligibility_merkle_root.write(eligibility_merkle_root);
+    }
+
+    #[generate_trait]
+    impl InternalImpl of InternalTrait {
+        fn assert_season_active(self: @ContractState) {
+            let now = get_block_timestamp();
+            assert!(now >= self.season_start_timestamp.read(), "Season has not started");
+            assert!(now < self.season_end_timestamp.read(), "Season frozen at Day 50");
+        }
+
+        fn current_season_day(self: @ContractState) -> u8 {
+            let now = get_block_timestamp();
+            let start = self.season_start_timestamp.read();
+            if now < start {
+                return 0;
+            }
+            let day_idx = (now - start) / SECONDS_PER_DAY + 1;
+            let season_max: u64 = SEASON_DAYS.into();
+            if day_idx >= season_max {
+                SEASON_DAYS
+            } else {
+                day_idx.try_into().unwrap()
+            }
+        }
+
+        fn effective_showcase_owner(self: @ContractState, token_id: u256) -> ContractAddress {
+            let transferred = self.showcase_transferred_owner.read(token_id);
+            if !transferred.is_zero() {
+                return transferred;
+            }
+            let creator_felt: felt252 = token_id.try_into().expect('Invalid showcase token id');
+            let creator: ContractAddress = creator_felt.try_into().expect('Invalid creator');
+            let state = self.player_states.read(creator);
+            if state.showcase_minted {
+                creator
+            } else {
+                Zero::zero()
+            }
+        }
+
+        fn pow2_u64(self: @ContractState, exp: u8) -> u64 {
+            let mut res: u64 = 1;
+            let mut i: u8 = 0;
+            while i < exp {
+                res *= 2;
+                i += 1;
+            }
+            res
+        }
+
+        fn tx_entropy(self: @ContractState, salt: felt252) -> felt252 {
+            let tx_hash = get_tx_info().unbox().transaction_hash;
+            let ts: felt252 = get_block_timestamp().into();
+            poseidon_hash_span(array![ts, tx_hash, salt].span())
+        }
+
+        fn add_badge_balance(
+            ref self: ContractState, player: ContractAddress, badge_id: u16, delta: u32,
+        ) {
+            let cur = self.badge_balances.read((player, badge_id));
+            self.badge_balances.write((player, badge_id), cur + delta);
+        }
+
+        fn sub_badge_balance(
+            ref self: ContractState, player: ContractAddress, badge_id: u16, delta: u32,
+        ) {
+            let cur = self.badge_balances.read((player, badge_id));
+            assert!(cur >= delta, "Insufficient badge balance");
+            self.badge_balances.write((player, badge_id), cur - delta);
+        }
+
+        fn burn_three_badges(
+            ref self: ContractState, player: ContractAddress, b1: u16, b2: u16, b3: u16,
+        ) {
+            if b1 == b2 && b2 == b3 {
+                self.sub_badge_balance(player, b1, 3);
+            } else if b1 == b2 {
+                self.sub_badge_balance(player, b1, 2);
+                self.sub_badge_balance(player, b3, 1);
+            } else if b1 == b3 {
+                self.sub_badge_balance(player, b1, 2);
+                self.sub_badge_balance(player, b2, 1);
+            } else if b2 == b3 {
+                self.sub_badge_balance(player, b2, 2);
+                self.sub_badge_balance(player, b1, 1);
+            } else {
+                self.sub_badge_balance(player, b1, 1);
+                self.sub_badge_balance(player, b2, 1);
+                self.sub_badge_balance(player, b3, 1);
+            }
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl LootShowcaseImpl of super::ILootShowcase<ContractState> {
+        fn get_season_info(self: @ContractState) -> (u64, u64, u8, felt252) {
+            (
+                self.season_start_timestamp.read(),
+                self.season_end_timestamp.read(),
+                self.current_season_day(),
+                self.eligibility_merkle_root.read(),
+            )
+        }
+
+        fn is_evm_aligned(self: @ContractState, evm_address: EthAddress) -> bool {
+            self.claimed_evm_addresses.read(evm_address)
+        }
+
+        fn get_player_snapshot(self: @ContractState, player: ContractAddress) -> PlayerSnapshot {
+            let mut state = self.player_states.read(player);
+            state.holder_mult_bps = effective_holder_bps(state);
+            let showcase = self.showcase_grids.read(player);
+            let pack_stash = self.pack_stashes.read(player);
+            let daily_showcase_yield = calculate_claimable_yield(showcase);
+            let player_felt: felt252 = player.into();
+            let token_id: u256 = player_felt.into();
+            PlayerSnapshot {
+                state,
+                showcase,
+                pack_stash,
+                daily_showcase_yield,
+                current_season_day: self.current_season_day(),
+                showcase_owner: self.effective_showcase_owner(token_id),
+            }
+        }
+
+        fn get_showcase_yield(self: @ContractState, player: ContractAddress) -> u64 {
+            calculate_claimable_yield(self.showcase_grids.read(player))
+        }
+
+        fn get_badge_balances(self: @ContractState, player: ContractAddress) -> Array<(u16, u32)> {
+            let mut list: Array<(u16, u32)> = array![];
+            let mut id: u16 = 0;
+            while id < NUM_BADGE_IDS {
+                let bal = self.badge_balances.read((player, id));
+                if bal > 0 {
+                    list.append((id, bal));
+                }
+                id += 1;
+            }
+            list
+        }
+
+        fn balance_of(self: @ContractState, account: ContractAddress, id: u256) -> u256 {
+            let badge_id: u16 = id.try_into().expect('Invalid badge id');
+            assert!(badge_id < NUM_BADGE_IDS, "Invalid badge id");
+            self.badge_balances.read((account, badge_id)).into()
+        }
+
+        fn balance_of_batch(
+            self: @ContractState, accounts: Span<ContractAddress>, ids: Span<u256>,
+        ) -> Array<u256> {
+            assert!(accounts.len() == ids.len(), "Length mismatch");
+            let mut out: Array<u256> = array![];
+            let mut i: usize = 0;
+            while i < accounts.len() {
+                out.append(self.balance_of(*accounts.at(i), *ids.at(i)));
+                i += 1;
+            }
+            out
+        }
+
+        fn is_approved_for_all(
+            self: @ContractState, account: ContractAddress, operator: ContractAddress,
+        ) -> bool {
+            self.operator_approvals.read((account, operator))
+        }
+
+        fn set_approval_for_all(
+            ref self: ContractState, operator: ContractAddress, approved: bool,
+        ) {
+            let caller = get_caller_address();
+            assert!(caller != operator, "Cannot approve self");
+            self.operator_approvals.write((caller, operator), approved);
+            self.emit(ApprovalForAll { owner: caller, operator, approved });
+        }
+
+        fn safe_transfer_from(
+            ref self: ContractState,
+            from: ContractAddress,
+            to: ContractAddress,
+            id: u256,
+            value: u256,
+            data: Span<felt252>,
+        ) {
+            let _ = data;
+            assert!(!to.is_zero(), "Transfer to zero address");
+            let caller = get_caller_address();
+            assert!(
+                caller == from || self.operator_approvals.read((from, caller)), "Not authorized",
+            );
+            let badge_id: u16 = id.try_into().expect('Invalid badge id');
+            assert!(badge_id < NUM_BADGE_IDS, "Invalid badge id");
+            let amount: u32 = value.try_into().expect('Amount overflow');
+            self.sub_badge_balance(from, badge_id, amount);
+            self.add_badge_balance(to, badge_id, amount);
+            self.emit(BadgeTransferSingle { operator: caller, from, to, id, value });
+        }
+
+        fn owner_of_showcase(self: @ContractState, token_id: u256) -> ContractAddress {
+            self.effective_showcase_owner(token_id)
+        }
+
+        fn transfer_showcase(ref self: ContractState, to: ContractAddress, token_id: u256) {
+            assert!(!to.is_zero(), "Transfer to zero address");
+            assert!(
+                get_block_timestamp() >= self.season_end_timestamp.read(),
+                "Showcase soulbound until Day 50",
+            );
+            let current_owner = self.effective_showcase_owner(token_id);
+            assert!(!current_owner.is_zero(), "Showcase does not exist");
+            assert!(get_caller_address() == current_owner, "Caller not Showcase owner");
+            self.showcase_transferred_owner.write(token_id, to);
+            self.emit(ShowcaseTransferred { from: current_owner, to, token_id });
+        }
+
+        fn align_evm_wallet(
+            ref self: ContractState,
+            evm_address: EthAddress,
+            sig_r: u256,
+            sig_s: u256,
+            y_parity: bool,
+            mult_bps: u16,
+            starter_ink: u64,
+            starter_exp: u32,
+            starter_adv: u32,
+            starter_deg: u32,
+            merkle_proof: Span<felt252>,
+        ) {
+            self.assert_season_active();
+            let player = get_caller_address();
+            let mut state = self.player_states.read(player);
+            assert!(!state.aligned, "Player already aligned");
+            assert!(!self.claimed_evm_addresses.read(evm_address), "EVM wallet already claimed");
+            assert!(mult_bps >= 10000 && mult_bps <= 25000, "Invalid holder multiplier");
+
+            verify_evm_alignment_signature(evm_address, player, sig_r, sig_s, y_parity);
+
+            let leaf = compute_eligibility_leaf(
+                evm_address, mult_bps, starter_ink, starter_exp, starter_adv, starter_deg,
+            );
+            let root = self.eligibility_merkle_root.read();
+            assert!(verify_poseidon_merkle_proof(leaf, merkle_proof, root), "Invalid Merkle proof");
+
+            self.claimed_evm_addresses.write(evm_address, true);
+
+            state.aligned = true;
+            state.showcase_minted = true;
+            state.holder_mult_bps = mult_bps;
+            state.ink_balance += starter_ink;
+            self.player_states.write(player, state);
+
+            if starter_exp > 0 || starter_adv > 0 || starter_deg > 0 {
+                let mut stash = self.pack_stashes.read(player);
+                stash.explorer_packs += starter_exp;
+                stash.adventurer_packs += starter_adv;
+                stash.degen_packs += starter_deg;
+                self.pack_stashes.write(player, stash);
+            }
+
+            self
+                .emit(
+                    WalletAligned {
+                        player, evm_address, holder_mult_bps: mult_bps, starter_ink,
+                    },
+                );
+        }
+
+        fn claim_daily_faucet(ref self: ContractState) -> u64 {
+            self.assert_season_active();
+            let day = self.current_season_day();
+            assert!(day >= 1, "Season not started");
+
+            let player = get_caller_address();
+            let mut state = self.player_states.read(player);
+            assert!(state.last_claim_day < day, "Already claimed today");
+
+            let next_streak: u8 = if state.current_streak >= 7 {
+                1
+            } else {
+                state.current_streak + 1
+            };
+            let raw_streak_pct: u64 = next_streak.into() * 10;
+            let streak_bonus_pct: u64 = if raw_streak_pct > 60 {
+                60
+            } else {
+                raw_streak_pct
+            };
+            let holder_bps: u64 = effective_holder_bps(state).into();
+            let total_mult_bps: u64 =
+                holder_bps + streak_bonus_pct * 100 + state.calendar_boost_pct.into() * 100;
+            let faucet_base = (BASE_FAUCET_INK * total_mult_bps) / 10000;
+
+            let showcase_yield = calculate_claimable_yield(self.showcase_grids.read(player));
+            let total_claimed = faucet_base + showcase_yield;
+
+            state.ink_balance += total_claimed;
+            state.last_claim_day = day;
+            state.current_streak = next_streak;
+            state.showcase_minted = true;
+            self.player_states.write(player, state);
+
+            self.emit(FaucetClaimed { player, day, streak: next_streak, total_claimed });
+            total_claimed
+        }
+
+        fn claim_calendar_day(ref self: ContractState, day: u8) {
+            self.assert_season_active();
+            let cur_day = self.current_season_day();
+            assert!(day >= 1 && day <= CALENDAR_DAYS, "Invalid calendar day");
+            assert!(day <= cur_day, "Calendar day locked");
+
+            let player = get_caller_address();
+            let mut state = self.player_states.read(player);
+            let bit = self.pow2_u64(day - 1);
+            assert!((state.calendar_claimed_mask & bit) == 0, "Already claimed calendar day");
+
+            if day == 3 || day == 9 || day == 15 || day == 21 || day == 27 {
+                state.calendar_boost_pct += 5;
+            } else if day == 6 || day == 24 {
+                let mut stash = self.pack_stashes.read(player);
+                stash.adventurer_packs += 1;
+                self.pack_stashes.write(player, stash);
+            } else if day == 18 || day == 39 {
+                let mut stash = self.pack_stashes.read(player);
+                stash.explorer_packs += 2;
+                self.pack_stashes.write(player, stash);
+            } else if day == 33 {
+                let mut stash = self.pack_stashes.read(player);
+                stash.degen_packs += 1;
+                self.pack_stashes.write(player, stash);
+            } else if day == 12 {
+                self.add_badge_balance(
+                    player, encode_badge_id(4, WILDCARD_PROJECT, WILDCARD_SHAPE), 1,
+                );
+            } else if day == 30 {
+                self.add_badge_balance(
+                    player, encode_badge_id(3, WILDCARD_PROJECT, WILDCARD_SHAPE), 1,
+                );
+            } else if day == 36 {
+                self.add_badge_balance(
+                    player, encode_badge_id(2, WILDCARD_PROJECT, WILDCARD_SHAPE), 1,
+                );
+            } else if day == 40 {
+                state.shiny = true;
+            } else {
+                state.ink_balance += 150;
+            }
+
+            state.calendar_claimed_mask = state.calendar_claimed_mask | bit;
+            state.showcase_minted = true;
+            self.player_states.write(player, state);
+
+            self.emit(CalendarDayClaimed { player, day });
+        }
+
+        fn buy_packs(ref self: ContractState, pack_type: u8, count: u32) {
+            self.assert_season_active();
+            assert!(count > 0 && count <= MAX_BATCH_SIZE, "Invalid pack count");
+
+            let total_cost = get_pack_cost(pack_type) * count.into();
+            let player = get_caller_address();
+            let mut state = self.player_states.read(player);
+            assert!(state.ink_balance >= total_cost, "Insufficient INK");
+
+            state.ink_balance -= total_cost;
+            state.showcase_minted = true;
+            self.player_states.write(player, state);
+
+            let mut stash = self.pack_stashes.read(player);
+            if pack_type == PACK_EXPLORER {
+                stash.explorer_packs += count;
+            } else if pack_type == PACK_ADVENTURER {
+                stash.adventurer_packs += count;
+            } else if pack_type == PACK_DEGEN {
+                stash.degen_packs += count;
+            } else {
+                panic!("Invalid pack type")
+            }
+            self.pack_stashes.write(player, stash);
+
+            self.emit(PacksPurchased { player, pack_type, count, total_cost });
+        }
+
+        fn open_packs_batch(
+            ref self: ContractState, pack_type: u8, count: u32, bias: u8,
+        ) -> Array<u16> {
+            self.assert_season_active();
+            assert!(count > 0 && count <= MAX_BATCH_SIZE, "Invalid batch size");
+            validate_pack_bias(pack_type, bias);
+
+            let player = get_caller_address();
+            let player_felt: felt252 = player.into();
+            let mut stash = self.pack_stashes.read(player);
+
+            let base_nonce: u32 = if pack_type == PACK_EXPLORER {
+                assert!(stash.explorer_packs >= count, "Insufficient Explorer packs");
+                let n = stash.explorer_nonce;
+                stash.explorer_packs -= count;
+                stash.explorer_nonce += count;
+                n
+            } else if pack_type == PACK_ADVENTURER {
+                assert!(stash.adventurer_packs >= count, "Insufficient Adventurer packs");
+                let n = stash.adventurer_nonce;
+                stash.adventurer_packs -= count;
+                stash.adventurer_nonce += count;
+                n
+            } else if pack_type == PACK_DEGEN {
+                assert!(stash.degen_packs >= count, "Insufficient Degen packs");
+                let n = stash.degen_nonce;
+                stash.degen_packs -= count;
+                stash.degen_nonce += count;
+                n
+            } else {
+                panic!("Invalid pack type")
+            };
+            self.pack_stashes.write(player, stash);
+
+            let entropy = self.tx_entropy(base_nonce.into());
+            let mut counts: Felt252Dict<u32> = Default::default();
+            let mut unique_ids: Array<u16> = array![];
+            let mut pulls: Array<u16> = array![];
+
+            let mut p: u32 = 0;
+            while p < count {
+                let skeletons = expand_pack_skeletons(entropy, player_felt, pack_type, base_nonce + p);
+                let mut s: usize = 0;
+                while s < 5 {
+                    let badge_id = resolve_skeleton_badge_id(*skeletons.at(s), pack_type, bias);
+                    pulls.append(badge_id);
+
+                    let key: felt252 = badge_id.into();
+                    let prev = counts.get(key);
+                    if prev == 0 {
+                        unique_ids.append(badge_id);
+                    }
+                    counts.insert(key, prev + 1);
+                    s += 1;
+                }
+                p += 1;
+            }
+
+            // Flush deduplicated badge balance deltas (1 write per unique badge ID)
+            let mut u: usize = 0;
+            while u < unique_ids.len() {
+                let id = *unique_ids.at(u);
+                let delta = counts.get(id.into());
+                self.add_badge_balance(player, id, delta);
+                u += 1;
+            }
+
+            self.emit(PacksOpened { player, pack_type, count, bias, badge_ids: pulls.span() });
+            pulls
+        }
+
+        fn forge_badges(ref self: ContractState, b1: u16, b2: u16, b3: u16) -> u16 {
+            self.assert_season_active();
+            let player = get_caller_address();
+            let player_felt: felt252 = player.into();
+            let mut state = self.player_states.read(player);
+            let nonce = self.forge_nonces.read(player);
+            let entropy = self.tx_entropy(nonce.into());
+
+            let res = resolve_forge_recipe(b1, b2, b3, entropy, player_felt, nonce);
+            assert!(state.ink_balance >= res.ink_cost, "Insufficient INK");
+            state.ink_balance -= res.ink_cost;
+            self.player_states.write(player, state);
+
+            self.burn_three_badges(player, b1, b2, b3);
+            self.add_badge_balance(player, res.output_badge_id, 1);
+            self.forge_nonces.write(player, nonce + 1);
+
+            self
+                .emit(
+                    BadgeForged {
+                        player,
+                        b1,
+                        b2,
+                        b3,
+                        output_badge_id: res.output_badge_id,
+                        ink_cost: res.ink_cost,
+                    },
+                );
+            res.output_badge_id
+        }
+
+        fn forge_batch(ref self: ContractState, recipes: Span<(u16, u16, u16)>) -> Array<u16> {
+            self.assert_season_active();
+            assert!(recipes.len() > 0 && recipes.len() <= MAX_BATCH_SIZE, "Invalid batch size");
+
+            let player = get_caller_address();
+            let player_felt: felt252 = player.into();
+            let mut state = self.player_states.read(player);
+            let mut nonce = self.forge_nonces.read(player);
+            let entropy = self.tx_entropy(nonce.into());
+            let mut outputs: Array<u16> = array![];
+
+            let mut i: usize = 0;
+            while i < recipes.len() {
+                let (b1, b2, b3) = *recipes.at(i);
+                let res = resolve_forge_recipe(b1, b2, b3, entropy, player_felt, nonce);
+                assert!(state.ink_balance >= res.ink_cost, "Insufficient INK");
+                state.ink_balance -= res.ink_cost;
+
+                self.burn_three_badges(player, b1, b2, b3);
+                self.add_badge_balance(player, res.output_badge_id, 1);
+                outputs.append(res.output_badge_id);
+
+                self
+                    .emit(
+                        BadgeForged {
+                            player,
+                            b1,
+                            b2,
+                            b3,
+                            output_badge_id: res.output_badge_id,
+                            ink_cost: res.ink_cost,
+                        },
+                    );
+                nonce += 1;
+                i += 1;
+            }
+
+            self.player_states.write(player, state);
+            self.forge_nonces.write(player, nonce);
+            outputs
+        }
+
+        fn inscribe_slot(ref self: ContractState, slot_id: u8, badge_id: u16) {
+            self.assert_season_active();
+            assert!(!is_wildcard_id(badge_id), "Wildcards cannot inscribe");
+            let (tier, project, shape) = decode_badge_id(badge_id);
+            let cost = get_inscribe_cost(tier);
+
+            let player = get_caller_address();
+            let mut state = self.player_states.read(player);
+            assert!(state.ink_balance >= cost, "Insufficient INK");
+            state.ink_balance -= cost;
+            state.showcase_minted = true;
+            self.player_states.write(player, state);
+
+            self.sub_badge_balance(player, badge_id, 1);
+
+            let grid = self.showcase_grids.read(player);
+            let next_grid = set_showcase_slot(grid, slot_id, ShowcaseSlot { tier, project, shape });
+            self.showcase_grids.write(player, next_grid);
+
+            self.emit(SlotInscribed { player, slot_id, badge_id, ink_cost: cost });
+        }
+
+        fn set_eligibility_merkle_root(ref self: ContractState, new_root: felt252) {
+            assert!(get_caller_address() == self.owner.read(), "Only owner");
+            self.eligibility_merkle_root.write(new_root);
+        }
+    }
+}

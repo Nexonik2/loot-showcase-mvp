@@ -15,6 +15,7 @@ import { Slider } from '@/components/ui/slider';
 import BadgeCard from '@/components/BadgeCard';
 import { PROJECT_ICON_VECTORS } from '@/lib/badgeVectors';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES, TIER_THEMES, UI_THEME_META } from '@/lib/theme';
+import { useChainStore } from '@/store/useChainStore';
 import {
   setMasterVolume,
   setAudioMuted,
@@ -106,6 +107,9 @@ export default function DevPanel() {
   const setGachaFxPreview = useShowcaseStore((state) => state.setGachaFxPreview);
   const uiTheme = useShowcaseStore((state) => state.uiTheme);
   const setUiTheme = useShowcaseStore((state) => state.setUiTheme);
+  const chainMode = useChainStore((state) => state.mode);
+  const setChainMode = useChainStore((state) => state.setMode);
+  const isSepoliaMode = chainMode === 'sepolia';
 
   // Aggregate collection breakdown for the Stats tab
   const summary = useMemo(() => {
@@ -525,6 +529,21 @@ export default function DevPanel() {
             {/* TAB 3: DEVELOPER SANDBOX */}
             {activeTab === 'sandbox' && (
               <div className="flex flex-col gap-3.5">
+                {isSepoliaMode && (
+                  <div className={`p-3 flex flex-col gap-2 border-amber-700/50 bg-amber-950/30 ${SURFACE_THEMES.well}`}>
+                    <span className="text-[11px] font-semibold text-amber-300">
+                      Sandbox cheats are disabled in Starknet Sepolia mode.
+                    </span>
+                    <Button
+                      size="sm"
+                      onClick={() => void setChainMode('sandbox')}
+                      className={`h-8 text-xs font-semibold rounded-lg cursor-pointer ${CONTROL_THEMES.ctaSecondary}`}
+                    >
+                      Switch to Local Sandbox
+                    </Button>
+                  </div>
+                )}
+
                 {/* 1. Fast Sandbox Injection */}
                 <div className="flex flex-col gap-1.5">
                   <span className={TYPOGRAPHY_THEMES.microLabel}>
@@ -532,8 +551,13 @@ export default function DevPanel() {
                   </span>
                   <Button
                     size="sm"
+                    disabled={isSepoliaMode}
                     onClick={injectTestBundle}
-                    className={`w-full font-bold h-9 text-xs flex items-center justify-center gap-2 rounded-lg transition-all active:scale-95 cursor-pointer ${CONTROL_THEMES.ctaGlossyPurple}`}
+                    className={`w-full font-bold h-9 text-xs flex items-center justify-center gap-2 rounded-lg transition-all ${
+                      isSepoliaMode
+                        ? CONTROL_THEMES.ctaDisabled
+                        : `active:scale-95 cursor-pointer ${CONTROL_THEMES.ctaGlossyPurple}`
+                    }`}
                   >
                     <PackagePlus size={14} />
                     +18 Badges &amp; +3 All Packs
@@ -615,16 +639,26 @@ export default function DevPanel() {
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       size="sm"
+                      disabled={isSepoliaMode}
                       onClick={() => injectInk(1000)}
-                      className="ui-keep-dark h-9 text-xs font-mono font-semibold rounded-lg bg-emerald-950/85 border border-emerald-800/75 text-emerald-300 hover:bg-emerald-900 hover:text-white transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5"
+                      className={`ui-keep-dark h-9 text-xs font-mono font-semibold rounded-lg flex items-center justify-center gap-1.5 ${
+                        isSepoliaMode
+                          ? CONTROL_THEMES.ctaDisabled
+                          : 'bg-emerald-950/85 border border-emerald-800/75 text-emerald-300 hover:bg-emerald-900 hover:text-white transition-all active:scale-95 cursor-pointer'
+                      }`}
                     >
                       <span>+1,000</span>
                       <Droplet size={13} className="text-emerald-400 fill-emerald-400/25" />
                     </Button>
                     <Button
                       size="sm"
+                      disabled={isSepoliaMode}
                       onClick={advanceDay}
-                      className="ui-keep-dark h-9 text-xs font-medium rounded-lg bg-blue-950/85 border border-blue-800/75 text-blue-300 hover:bg-blue-900 hover:text-white transition-all active:scale-95 cursor-pointer"
+                      className={`ui-keep-dark h-9 text-xs font-medium rounded-lg ${
+                        isSepoliaMode
+                          ? CONTROL_THEMES.ctaDisabled
+                          : 'bg-blue-950/85 border border-blue-800/75 text-blue-300 hover:bg-blue-900 hover:text-white transition-all active:scale-95 cursor-pointer'
+                      }`}
                     >
                       <Calendar size={13} className="mr-1 text-blue-400" /> Advance Day
                     </Button>
@@ -654,8 +688,13 @@ export default function DevPanel() {
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       size="sm"
+                      disabled={isSepoliaMode}
                       onClick={resetSlots}
-                      className="h-9 text-xs font-medium rounded-lg bg-amber-950/30 border border-amber-800/60 text-amber-300 hover:bg-amber-900/40 hover:text-white transition-all active:scale-95 cursor-pointer"
+                      className={`h-9 text-xs font-medium rounded-lg ${
+                        isSepoliaMode
+                          ? CONTROL_THEMES.ctaDisabled
+                          : 'bg-amber-950/30 border border-amber-800/60 text-amber-300 hover:bg-amber-900/40 hover:text-white transition-all active:scale-95 cursor-pointer'
+                      }`}
                     >
                       <RotateCcw size={12} className="mr-1 text-amber-400" /> Clear Slots
                     </Button>

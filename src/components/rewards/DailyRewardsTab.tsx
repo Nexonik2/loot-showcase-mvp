@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Flame, Check } from 'lucide-react';
 import InkDrop from '@/components/ui/InkDrop';
 import { useShowcaseStore, getActiveTutorialStep, type PackType } from '@/store/useShowcaseStore';
+import { useChainStore } from '@/store/useChainStore';
 import { calculateShowcaseTotalYield } from '@/lib/inscriptionYield';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
@@ -40,9 +41,14 @@ export default function DailyRewardsTab({
 
   const slots = useShowcaseStore((state) => state.slots);
   const claimMultiplierBonus = useShowcaseStore((state) => state.claimMultiplierBonus);
+  const holderMultBps = useShowcaseStore((state) => state.holderMultBps);
   const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
   const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
+  const chainMode = useChainStore((state) => state.mode);
+  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const isChainPending =
+    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   useEffect(() => {
     const updateTimer = () => {
@@ -63,7 +69,8 @@ export default function DailyRewardsTab({
 
   const streakBonusPercent = Math.min(60, streakCount * 10);
   const baseClaim = 150;
-  const baseMultiplier = 1 + streakBonusPercent / 100 + claimMultiplierBonus;
+  const holderFactor = (holderMultBps || 10000) / 10000;
+  const baseMultiplier = holderFactor + streakBonusPercent / 100 + claimMultiplierBonus;
   const faucetBaseClaim = Math.floor(baseClaim * baseMultiplier);
 
   const { claimableYield: inscriptionYield } = useMemo(
@@ -90,6 +97,11 @@ export default function DailyRewardsTab({
               <span className={`px-1.5 py-0.5 rounded-full bg-amber-950/60 border border-amber-800/60 text-amber-300 text-[9px] whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
                 {streakCount}-Day Streak (+{streakBonusPercent}%)
               </span>
+              {holderMultBps > 10000 && (
+                <span className={`px-1.5 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 text-[9px] whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
+                  {(holderMultBps / 10000).toFixed(2).replace(/\.00$/, '.0')}x Holder
+                </span>
+              )}
               {claimMultiplierBonus > 0 && (
                 <span className={`px-1.5 py-0.5 rounded-full bg-purple-950/60 border border-purple-800/60 text-purple-300 text-[9px] whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
                   +{(claimMultiplierBonus * 100).toFixed(0)}% Calendar
@@ -115,16 +127,18 @@ export default function DailyRewardsTab({
 
         <Button
           onClick={onClaimDailyInk}
-          disabled={isDailyClaimed}
+          disabled={isDailyClaimed || isChainPending}
           className={`w-full h-9 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-transform ${
-            !isDailyClaimed
+            !isDailyClaimed && !isChainPending
               ? `${CONTROL_THEMES.ctaGlossyEmerald} cursor-pointer active:scale-95 ${
                   activeTutorialStep === 'claimedInk' ? CONTROL_THEMES.tutorialHighlight : ''
                 }`
               : `${CONTROL_THEMES.ctaDisabled} cursor-default`
           }`}
         >
-          {isDailyClaimed ? (
+          {isChainPending ? (
+            <span>Submitting Starknet Tx...</span>
+          ) : isDailyClaimed ? (
             <>
               <Check size={14} />
               <span>Claimed Today</span>
@@ -139,6 +153,11 @@ export default function DailyRewardsTab({
       </div>
 
       {/* 2. Weekly Quests Tray */}
+      {chainMode === 'sepolia' && (
+        <div className={`px-3 py-2 text-[11px] text-amber-300/90 border-amber-700/40 bg-amber-950/25 ${SURFACE_THEMES.well}`}>
+          Daily Faucet &amp; 40-Day Calendar are live on Starknet Sepolia. Weekly &amp; Active Bounties are local Sandbox-only rewards.
+        </div>
+      )}
       <div className="flex flex-col gap-1.5 w-full">
         <div className="flex items-center justify-between gap-1 text-xs px-0.5">
           <h3 className={`${TYPOGRAPHY_THEMES.sectionTitle} text-xs sm:text-sm truncate`}>

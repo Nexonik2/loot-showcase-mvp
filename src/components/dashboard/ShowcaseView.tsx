@@ -5,6 +5,7 @@ import BadgeCard from '@/components/BadgeCard';
 import WorkbenchHelpBanner from './WorkbenchHelpBanner';
 import InkDrop from '@/components/ui/InkDrop';
 import { useShowcaseStore, INSCRIBE_SETTINGS, getActiveTutorialStep } from '@/store/useShowcaseStore';
+import { useChainStore } from '@/store/useChainStore';
 import {
   ADJACENCY_MAP,
   BASE_TIER_YIELDS,
@@ -64,6 +65,11 @@ export default function ShowcaseView() {
   const cancelInscription = useShowcaseStore((state) => state.cancelInscription);
   const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
+  const chainMode = useChainStore((state) => state.mode);
+  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const onchainInscribeSlot = useChainStore((state) => state.onchainInscribeSlot);
+  const isChainPending =
+    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   const [isBonusGuideOpen, setIsBonusGuideOpen] = useState(false);
 
@@ -539,10 +545,20 @@ export default function ShowcaseView() {
               </Button>
               <Button
                 size="sm"
-                disabled={!stagedSlotId || !stagedBadge || isStagedWildcard || !canAfford}
-                onClick={() => confirmInscription()}
+                disabled={
+                  !stagedSlotId || !stagedBadge || isStagedWildcard || !canAfford || isChainPending
+                }
+                onClick={() => {
+                  if (chainMode === 'sepolia' && stagedSlotId && stagedBadge) {
+                    void onchainInscribeSlot(stagedSlotId, stagedBadge).then((ok) => {
+                      if (ok) cancelInscription();
+                    });
+                  } else {
+                    confirmInscription();
+                  }
+                }}
                 className={`h-8 px-3.5 text-xs font-bold gap-1 rounded-lg transition-all ${
-                  stagedSlotId && stagedBadge && !isStagedWildcard && canAfford
+                  stagedSlotId && stagedBadge && !isStagedWildcard && canAfford && !isChainPending
                     ? `${CONTROL_THEMES.ctaGlossyEmerald} cursor-pointer active:scale-95 ${
                         activeTutorialStep === 'inscribedBadge' ? CONTROL_THEMES.tutorialHighlight : ''
                       }`
@@ -550,7 +566,7 @@ export default function ShowcaseView() {
                 }`}
               >
                 <Check size={14} />
-                Inscribe
+                {isChainPending ? 'Submitting...' : 'Inscribe'}
               </Button>
             </div>
           </div>

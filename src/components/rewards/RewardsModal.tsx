@@ -10,6 +10,7 @@ import SeasonalRewardsTab from './SeasonalRewardsTab';
 import ClaimSparkCanvas, { type SparkBurstPayload } from './ClaimSparkCanvas';
 import { useShowcaseStore, type PackType } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
+import { useChainStore } from '@/store/useChainStore';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
 import { calculateShowcaseTotalYield } from '@/lib/inscriptionYield';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
@@ -36,10 +37,18 @@ export default function RewardsModal({
   const isDailyFaucetClaimed = useShowcaseStore((state) => state.isDailyFaucetClaimed);
   const claimedCalendarDays = useShowcaseStore((state) => state.claimedCalendarDays);
   const claimMultiplierBonus = useShowcaseStore((state) => state.claimMultiplierBonus);
+  const holderMultBps = useShowcaseStore((state) => state.holderMultBps);
   const slots = useShowcaseStore((state) => state.slots);
   const claimDailyFaucet = useShowcaseStore((state) => state.claimDailyFaucet);
   const claimCalendarDay = useShowcaseStore((state) => state.claimCalendarDay);
   const addInk = useShowcaseStore((state) => state.addInk);
+
+  const chainMode = useChainStore((state) => state.mode);
+  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const onchainClaimDailyFaucet = useChainStore((state) => state.onchainClaimDailyFaucet);
+  const onchainClaimCalendarDay = useChainStore((state) => state.onchainClaimCalendarDay);
+  const isChainPending =
+    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   const dailyQuests = useQuestStore((state) => state.dailyQuests);
   const weeklyQuests = useQuestStore((state) => state.weeklyQuests);
@@ -56,14 +65,22 @@ export default function RewardsModal({
   // Calculate Daily Faucet payout for the Claim All summary
   const totalDailyPayout = useMemo(() => {
     const streakBonusPercent = Math.min(60, currentStreak * 10);
-    const baseMultiplier = 1 + streakBonusPercent / 100 + claimMultiplierBonus;
+    const holderFactor = (holderMultBps || 10000) / 10000;
+    const baseMultiplier = holderFactor + streakBonusPercent / 100 + claimMultiplierBonus;
     const faucetBaseClaim = Math.floor(150 * baseMultiplier);
     const { claimableYield } = calculateShowcaseTotalYield(slots);
     return faucetBaseClaim + claimableYield;
-  }, [currentStreak, claimMultiplierBonus, slots]);
+  }, [currentStreak, claimMultiplierBonus, holderMultBps, slots]);
 
   // 1. Unclaimed count & total claimable Ink for Active Bounties tab
   const { unclaimedBountiesCount, claimableBountiesInk } = useMemo(() => {
+    if (chainMode === 'sepolia') {
+      const unclaimedFaucet = isDailyFaucetClaimed ? 0 : 1;
+      return {
+        unclaimedBountiesCount: unclaimedFaucet,
+        claimableBountiesInk: isDailyFaucetClaimed ? 0 : totalDailyPayout,
+      };
+    }
     const readyDaily = dailyQuests.filter((q) => q.isCompleted && !q.isClaimed);
     const readyWeekly = weeklyQuests.filter((q) => q.isCompleted && !q.isClaimed);
     const unclaimedFaucet = isDailyFaucetClaimed ? 0 : 1;
@@ -77,7 +94,7 @@ export default function RewardsModal({
       unclaimedBountiesCount: readyDaily.length + readyWeekly.length + unclaimedFaucet,
       claimableBountiesInk: questsInk + faucetInk,
     };
-  }, [dailyQuests, weeklyQuests, isDailyFaucetClaimed, totalDailyPayout]);
+  }, [chainMode, dailyQuests, weeklyQuests, isDailyFaucetClaimed, totalDailyPayout]);
 
   // 2. Unclaimed calendar days array & count
   const unclaimedCalendarDays = useMemo(() => {
@@ -118,17 +135,31 @@ export default function RewardsModal({
   };
 
   const handleClaimDailyInk = (e: React.MouseEvent) => {
+    if (chainMode === 'sepolia') {
+      if (isChainPending) return;
+      triggerSparks(e, '#10b981');
+      void onchainClaimDailyFaucet();
+      return;
+    }
     triggerSparks(e, '#10b981');
     claimDailyFaucet();
   };
 
   const handleClaimQuest = (questId: string, isWeekly: boolean, e: React.MouseEvent) => {
+    if (chainMode === 'sepolia') return;
     triggerSparks(e, isWeekly ? '#a855f7' : '#34d399');
     claimQuestReward(questId, isWeekly, addInk);
   };
 
   // Batch claim all ready Bounties + Daily Faucet (including any quest completed by claiming the Faucet)
   const handleClaimAllBounties = (e: React.MouseEvent) => {
+    if (chainMode === 'sepolia') {
+      if (!isDailyFaucetClaimed && !isChainPending) {
+        triggerSparks(e, '#10b981');
+        void onchainClaimDailyFaucet();
+      }
+      return;
+    }
     triggerSparks(e, '#10b981');
     if (!isDailyFaucetClaimed) {
       claimDailyFaucet();
@@ -147,11 +178,26 @@ export default function RewardsModal({
   };
 
   const handleClaimCalendarDay = (day: number, e: React.MouseEvent) => {
+    if (chainMode === 'sepolia') {
+      if (isChainPending) return;
+      triggerSparks(e, '#fbbf24');
+      void onchainClaimCalendarDay(day);
+      return;
+    }
     triggerSparks(e, '#fbbf24');
     claimCalendarDay(day);
   };
 
-  const handleClaimAllCalendar = (days: number[], e: React.MouseEvent) => {
+  const handleClaimAllCalendar = async (days: number[], e: React.MouseEvent) => {
+    if (chainMode === 'sepolia') {
+      if (isChainPending) return;
+      triggerSparks(e, '#fbbf24');
+      for (const day of days) {
+        const ok = await onchainClaimCalendarDay(day);
+        if (!ok) break;
+      }
+      return;
+    }
     triggerSparks(e, '#fbbf24');
     days.forEach((day) => claimCalendarDay(day));
   };
@@ -186,12 +232,16 @@ export default function RewardsModal({
       return (
         <Button
           type="button"
-          onClick={(e) => handleClaimAllCalendar(unclaimedCalendarDays, e)}
+          disabled={isChainPending}
+          onClick={(e) => void handleClaimAllCalendar(unclaimedCalendarDays, e)}
           className={`w-full h-9 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer ${CONTROL_THEMES.ctaGlossyEmerald}`}
         >
           <span>
-            Claim All Unlocked ({unclaimedCalendarCount}{' '}
-            {unclaimedCalendarCount === 1 ? 'Day' : 'Days'})
+            {isChainPending
+              ? 'Submitting Starknet Tx...'
+              : `Claim All Unlocked (${unclaimedCalendarCount} ${
+                  unclaimedCalendarCount === 1 ? 'Day' : 'Days'
+                })`}
           </span>
         </Button>
       );

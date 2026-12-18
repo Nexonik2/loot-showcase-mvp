@@ -1,0 +1,11 @@
+{
+  "network": "SN_SEPOLIA",
+  "rpcUrl": "https://starknet-sepolia-rpc.publicnode.com",
+  "ozAccountClassHash": "0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564",
+  "deployerAddress": "0x069934ef93f113f7a734b8cf844290842643613e8128410e516c96fccbc40fc1",
+  "contractAddress": "",
+  "classHash": "",
+  "seasonStartTimestamp": 0,
+  "eligibilityMerkleRoot": "0x25ab9fcd88fb9eeb4c66179969dbcdb59ac924a744278d86f5a8d7c0fb85c9d",
+  "deployedAt": null
+}

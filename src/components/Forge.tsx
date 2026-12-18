@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useShowcaseStore, getActiveTutorialStep, type Badge } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
+import { useChainStore } from '@/store/useChainStore';
 import {
   ForgeAltarSlots,
   ForgeCrucibleNode,
@@ -50,6 +51,8 @@ export default function Forge({
 
   const pauseQuestToasts = useQuestStore((state) => state.pauseQuestToasts);
   const resumeQuestToasts = useQuestStore((state) => state.resumeQuestToasts);
+  const chainMode = useChainStore((state) => state.mode);
+  const onchainForgeBatch = useChainStore((state) => state.onchainForgeBatch);
 
   const [batchCount, setBatchCount] = useState<number>(1);
   const [isForging, setIsForging] = useState<boolean>(false);
@@ -148,6 +151,34 @@ export default function Forge({
       setStrikeStep(3);
       forgeAudio.playStrike3();
     }, 420);
+
+    if (chainMode === 'sepolia') {
+      const badgeTrios = batchTrios
+        .map((ids) => ids.map((id) => badges[id]).filter((b): b is Badge => Boolean(b)))
+        .filter((trio) => trio.length === 3);
+
+      const minAnimPromise = new Promise<void>((resolve) => {
+        setTimeout(resolve, 650);
+      });
+
+      void Promise.all([minAnimPromise, onchainForgeBatch(badgeTrios)])
+        .then(([, minted]) => {
+          forgeAudio.playQuenchSteam();
+          setMintedResults(minted);
+          setInkSavedAmount(0);
+          onClearSlots();
+          setBatchCount(1);
+          setStrikeStep(0);
+          setIsForging(false);
+          resumeQuestToasts();
+        })
+        .catch(() => {
+          setStrikeStep(0);
+          setIsForging(false);
+          resumeQuestToasts();
+        });
+      return;
+    }
 
     setTimeout(() => {
       const initialInk = inkBalance;

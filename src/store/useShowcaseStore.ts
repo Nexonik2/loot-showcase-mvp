@@ -180,6 +180,7 @@ export interface ShowcaseState {
   currentStreak: number;
   isDailyFaucetClaimed: boolean;
   claimMultiplierBonus: number;
+  holderMultBps: number;
   wildcardTokens: Record<number, number>;
   unopenedPacks: Record<PackType, number>;
   traits: Traits;
@@ -225,6 +226,25 @@ export interface ShowcaseState {
   setUiTheme: (theme: UiThemeId) => void;
 
   addInk: (amount: number) => void;
+  hydrateFromChain: (
+    payload: Partial<
+      Pick<
+        ShowcaseState,
+        | 'inkBalance'
+        | 'currentDay'
+        | 'calendarProgress'
+        | 'claimedCalendarDays'
+        | 'currentStreak'
+        | 'isDailyFaucetClaimed'
+        | 'claimMultiplierBonus'
+        | 'holderMultBps'
+        | 'unopenedPacks'
+        | 'traits'
+        | 'slots'
+        | 'badges'
+      >
+    >
+  ) => void;
   claimDailyFaucet: () => number;
   claimCalendarDay: (day: number) => boolean;
 
@@ -255,6 +275,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
       currentStreak: 0,
       isDailyFaucetClaimed: false,
       claimMultiplierBonus: 0,
+      holderMultBps: 10000,
       wildcardTokens: { 2: 0, 3: 0, 4: 0 },
       unopenedPacks: { explorer: 0, adventurer: 0, degen: 0 },
       traits: {},
@@ -362,6 +383,15 @@ export const useShowcaseStore = create<ShowcaseState>()(
         set((state) => ({ inkBalance: state.inkBalance + Math.max(0, amount) }));
       },
 
+      hydrateFromChain: (payload) => {
+        set((state) => ({
+          ...state,
+          ...payload,
+          stagedSlotId: null,
+          stagedBadgeId: null,
+        }));
+      },
+
       claimDailyFaucet: () => {
         const state = get();
         if (state.isDailyFaucetClaimed) return 0;
@@ -369,8 +399,9 @@ export const useShowcaseStore = create<ShowcaseState>()(
         const nextStreak = state.currentStreak >= 7 ? 1 : state.currentStreak + 1;
         const streakBonusPercent = Math.min(60, nextStreak * 10);
         const basePayout = 150;
+        const holderFactor = (state.holderMultBps || 10000) / 10000;
 
-        const totalMultiplier = 1 + (streakBonusPercent / 100) + state.claimMultiplierBonus;
+        const totalMultiplier = holderFactor + (streakBonusPercent / 100) + state.claimMultiplierBonus;
         const faucetBaseClaim = Math.floor(basePayout * totalMultiplier);
 
         const { claimableYield: inscriptionYield } = calculateShowcaseTotalYield(state.slots);
@@ -838,6 +869,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
         currentStreak: state.currentStreak,
         isDailyFaucetClaimed: state.isDailyFaucetClaimed,
         claimMultiplierBonus: state.claimMultiplierBonus,
+        holderMultBps: state.holderMultBps,
         wildcardTokens: state.wildcardTokens,
         unopenedPacks: state.unopenedPacks,
         traits: state.traits,

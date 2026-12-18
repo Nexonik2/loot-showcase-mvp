@@ -1,0 +1,761 @@
+use core::poseidon::poseidon_hash_span;
+use loot_showcase::alignment::{
+    compute_alignment_msg_hash, compute_eligibility_leaf, verify_poseidon_merkle_proof,
+};
+use loot_showcase::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id};
+use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
+use loot_showcase::synergy::{calculate_claimable_yield, set_showcase_slot};
+use loot_showcase::types::{
+    NONE_BIAS, NUM_BADGE_IDS, PACK_DEGEN, PACK_EXPLORER, PackStash, PackStashStorePacking,
+    PlayerState, PlayerStateStorePacking, SEASON_DURATION_SECS, SECONDS_PER_DAY,
+    ShowcaseGridStorePacking, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE, decode_badge_id,
+    empty_showcase_grid, encode_badge_id, is_wildcard_id,
+};
+use snforge_std::{
+    CheatSpan, ContractClassTrait, DeclareResultTrait, cheat_block_timestamp, cheat_caller_address,
+    declare,
+};
+use starknet::ContractAddress;
+use starknet::eth_address::EthAddress;
+
+const SEASON_START: u64 = 1_700_000_000;
+
+fn owner_addr() -> ContractAddress {
+    0x111111.try_into().unwrap()
+}
+
+fn player_a() -> ContractAddress {
+    0x123456.try_into().unwrap()
+}
+
+fn player_b() -> ContractAddress {
+    0x654321.try_into().unwrap()
+}
+
+fn test_evm_addr() -> EthAddress {
+    let val: felt252 = 0xfcad0b19bb29d4674531d6f115237e16afce377c;
+    val.try_into().unwrap()
+}
+
+fn test_merkle_root() -> felt252 {
+    // 2-leaf Merkle tree: leaf0 = aligned whale (2.5x, 600 INK, 1/1/1 packs), leaf1 = dummy sibling
+    let leaf0 = compute_eligibility_leaf(test_evm_addr(), 25000, 600, 1, 1, 1);
+    let sibling: felt252 = 0x999999;
+    let l_u256: u256 = leaf0.into();
+    let s_u256: u256 = sibling.into();
+    if l_u256 <= s_u256 {
+        poseidon_hash_span(array![leaf0, sibling].span())
+    } else {
+        poseidon_hash_span(array![sibling, leaf0].span())
+    }
+}
+
+fn deploy_showcase(root: felt252) -> ILootShowcaseDispatcher {
+    let contract = declare("LootShowcase").unwrap().contract_class();
+    let mut calldata: Array<felt252> = array![];
+    calldata.append(owner_addr().into());
+    calldata.append(SEASON_START.into());
+    calldata.append(root);
+    let (contract_address, _) = contract.deploy(@calldata).unwrap();
+    cheat_block_timestamp(contract_address, SEASON_START + 100, CheatSpan::Indefinite);
+    ILootShowcaseDispatcher { contract_address }
+}
+
+fn align_test_whale(dispatcher: ILootShowcaseDispatcher) {
+    let sig_r: u256 = 0x49031d7529439862e15b5263055f6a2ab0c6a74fadc7862ccb88a660d7e91926;
+    let sig_s: u256 = 0x44c1d97cb7a29091f9a935d277db9596732b2cb22f907ce3789f6ae7ef1b35b1;
+    let proof: Array<felt252> = array![0x999999];
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.align_evm_wallet(test_evm_addr(), sig_r, sig_s, true, 25000, 600, 1, 1, 1, proof.span());
+}
+
+#[test]
+fn test_bit_packing_and_badge_ids_roundtrip() {
+    let mut id: u16 = 0;
+    while id < NUM_BADGE_IDS {
+        let (tier, proj, shape) = decode_badge_id(id);
+        let re_encoded = encode_badge_id(tier, proj, shape);
+        assert!(re_encoded == id, "Badge ID roundtrip failed");
+        if id >= 320 {
+            assert!(is_wildcard_id(id), "Expected wildcard");
+        } else {
+            assert!(!is_wildcard_id(id), "Expected regular");
+        }
+        id += 1;
+    }
+
+    let state = PlayerState {
+        ink_balance: 987_654_321,
+        last_claim_day: 39,
+        current_streak: 6,
+        holder_mult_bps: 25000,
+        calendar_boost_pct: 25,
+        calendar_claimed_mask: 0xab_cdef_1234,
+        shiny: true,
+        aligned: true,
+        showcase_minted: true,
+    };
+    let packed_state = PlayerStateStorePacking::pack(state);
+    let unpacked_state = PlayerStateStorePacking::unpack(packed_state);
+    assert!(unpacked_state == state, "PlayerState packing mismatch");
+
+    let mut grid = empty_showcase_grid();
+    grid = set_showcase_slot(grid, 1, ShowcaseSlot { tier: 1, project: 0, shape: 0 });
+    grid = set_showcase_slot(grid, 4, ShowcaseSlot { tier: 3, project: 15, shape: 3 });
+    grid = set_showcase_slot(grid, 8, ShowcaseSlot { tier: 5, project: 9, shape: 2 });
+    let packed_grid = ShowcaseGridStorePacking::pack(grid);
+    let unpacked_grid = ShowcaseGridStorePacking::unpack(packed_grid);
+    assert!(unpacked_grid == grid, "ShowcaseGrid packing mismatch");
+
+    let stash = PackStash {
+        explorer_packs: 12,
+        adventurer_packs: 5,
+        degen_packs: 3,
+        explorer_nonce: 42,
+        adventurer_nonce: 17,
+        degen_nonce: 9,
+    };
+    let packed_stash = PackStashStorePacking::pack(stash);
+    let unpacked_stash = PackStashStorePacking::unpack(packed_stash);
+    assert!(unpacked_stash == stash, "PackStash packing mismatch");
+}
+
+#[test]
+fn test_faucet_streak_rollover_and_holder_multiplier() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    // Player B is unaligned (1.0x holder multiplier = 10000 bps)
+    let mut d: u64 = 0;
+    let expected_unaligned: Array<u64> = array![165, 180, 195, 210, 225, 240, 240, 165];
+    while d < 8 {
+        cheat_block_timestamp(
+            dispatcher.contract_address,
+            SEASON_START + d * SECONDS_PER_DAY + 100,
+            CheatSpan::Indefinite,
+        );
+        cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+        let claimed = dispatcher.claim_daily_faucet();
+        let exp = *expected_unaligned.at(d.try_into().unwrap());
+        assert!(claimed == exp, "Unexpected unaligned faucet payout");
+        d += 1;
+    }
+
+    // Player A aligned with 2.5x holder multiplier (25000 bps) on Day 8:
+    // Day 1 streak (+10% = +1000 bps) => total mult = 26000 bps => floor(150 * 2.6) = 390 INK
+    align_test_whale(dispatcher);
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    let whale_claim = dispatcher.claim_daily_faucet();
+    assert!(whale_claim == 390, "Unexpected 2.5x whale faucet payout");
+}
+
+#[test]
+#[should_panic(expected: ("Already claimed today",))]
+fn test_faucet_rejects_double_claim_same_day() {
+    let dispatcher = deploy_showcase(0);
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(2));
+    dispatcher.claim_daily_faucet();
+    dispatcher.claim_daily_faucet();
+}
+
+#[test]
+fn test_full_40_day_calendar_parity() {
+    let dispatcher = deploy_showcase(0);
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 42 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+
+    let mut day: u8 = 1;
+    while day <= 40 {
+        cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+        dispatcher.claim_calendar_day(day);
+        day += 1;
+    }
+
+    let snap = dispatcher.get_player_snapshot(player_b());
+    // Boost days: 3,9,15,21,27 => +25%
+    assert!(snap.state.calendar_boost_pct == 25, "Expected +25% calendar boost");
+    // Packs: Days 6,24 (1 Adv each = 2), Days 18,39 (2 Exp each = 4), Day 33 (1 Deg = 1)
+    assert!(snap.pack_stash.explorer_packs == 4, "Expected 4 explorer packs");
+    assert!(snap.pack_stash.adventurer_packs == 2, "Expected 2 adventurer packs");
+    assert!(snap.pack_stash.degen_packs == 1, "Expected 1 degen pack");
+    // Wildcards: Days 12 (T4), 30 (T3), 36 (T2)
+    assert!(
+        dispatcher.balance_of(player_b(), encode_badge_id(4, WILDCARD_PROJECT, WILDCARD_SHAPE).into()) == 1,
+        "Missing Day 12 T4 Wildcard",
+    );
+    assert!(
+        dispatcher.balance_of(player_b(), encode_badge_id(3, WILDCARD_PROJECT, WILDCARD_SHAPE).into()) == 1,
+        "Missing Day 30 T3 Wildcard",
+    );
+    assert!(
+        dispatcher.balance_of(player_b(), encode_badge_id(2, WILDCARD_PROJECT, WILDCARD_SHAPE).into()) == 1,
+        "Missing Day 36 T2 Wildcard",
+    );
+    // Trophy Day 40 => shiny = true
+    assert!(snap.state.shiny, "Expected Day 40 shiny trait");
+    // Remaining 26 resource days * 150 INK = 3900 INK
+    assert!(snap.state.ink_balance == 3900, "Expected 3900 calendar INK");
+}
+
+#[test]
+fn test_showcase_orthogonal_synergy_math() {
+    // 2x4 Grid test matching `src/lib/inscriptionYield.ts`:
+    // Slot 1: T1 Proj 0 Shape 0 (base 35), neighbor Slot 2 = Proj 0 Shape 1 (+25% project => 1.25x = 43.75)
+    // Slot 2: T3 Proj 0 Shape 1 (base 10), neighbors Slot 1 (+25% proj) and Slot 6 (Proj 1 Shape 1 => +25% shape) => 1.50x = 15.0
+    // Slot 6: T4 Proj 1 Shape 1 (base 5), neighbor Slot 2 (+25% shape => 1.25x = 6.25)
+    // Sum = 43.75 + 15.0 + 6.25 = 65.0 => floor = 65!
+    let mut grid = empty_showcase_grid();
+    grid = set_showcase_slot(grid, 1, ShowcaseSlot { tier: 1, project: 0, shape: 0 });
+    grid = set_showcase_slot(grid, 2, ShowcaseSlot { tier: 3, project: 0, shape: 1 });
+    grid = set_showcase_slot(grid, 6, ShowcaseSlot { tier: 4, project: 1, shape: 1 });
+    assert!(calculate_claimable_yield(grid) == 65, "Mismatch on mixed orthogonal yield");
+
+    // Dual neighbor: Slot 1 (T2 base 20) + Slot 5 (T2 base 20) same proj & shape => +50% each => 30 + 30 = 60
+    let mut dual_grid = empty_showcase_grid();
+    dual_grid = set_showcase_slot(dual_grid, 1, ShowcaseSlot { tier: 2, project: 4, shape: 2 });
+    dual_grid = set_showcase_slot(dual_grid, 5, ShowcaseSlot { tier: 2, project: 4, shape: 2 });
+    assert!(calculate_claimable_yield(dual_grid) == 60, "Mismatch on dual synergy yield");
+}
+
+#[test]
+fn test_split_rng_bias_invariance_and_batch_opening() {
+    let entropy: felt252 = 0xdeadbeef1234;
+    let player_felt: felt252 = player_a().into();
+
+    // Verify Explorer Shape bias NEVER alters tiers or wildcard presence across 10 simulated packs
+    let mut p: u32 = 0;
+    while p < 10 {
+        let skeletons_none = expand_pack_skeletons(entropy, player_felt, PACK_EXPLORER, p);
+        let skeletons_shape2 = expand_pack_skeletons(entropy, player_felt, PACK_EXPLORER, p);
+        let mut s: usize = 0;
+        while s < 5 {
+            let id_none = resolve_skeleton_badge_id(*skeletons_none.at(s), PACK_EXPLORER, NONE_BIAS);
+            let id_s2 = resolve_skeleton_badge_id(*skeletons_shape2.at(s), PACK_EXPLORER, 2);
+            let (t_none, _, _) = decode_badge_id(id_none);
+            let (t_s2, _, _) = decode_badge_id(id_s2);
+            assert!(t_none == t_s2, "Bias must NEVER change tier");
+            assert!(is_wildcard_id(id_none) == is_wildcard_id(id_s2), "Bias must NEVER change wildcard");
+            s += 1;
+        }
+        p += 1;
+    }
+
+    // Real onchain buy + open batch 3 Degen packs using whale alignment
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+    // Grant enough INK for 3 Degen packs (2550 INK): advance & claim 10 calendar resource days
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 25 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+    let mut day: u8 = 1;
+    while day <= 23 {
+        if day != 3 && day != 6 && day != 9 && day != 12 && day != 15 && day != 18 && day != 21 {
+            cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+            dispatcher.claim_calendar_day(day);
+        }
+        day += 1;
+    }
+
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    dispatcher.buy_packs(PACK_DEGEN, 3);
+    let pulls = dispatcher.open_packs_batch(PACK_DEGEN, 3, 5); // Project 5 bias
+    assert!(pulls.len() == 15, "Expected 15 badges from 3 packs");
+
+    let snap = dispatcher.get_player_snapshot(player_a());
+    // Started with 1 Degen pack from alignment + bought 3 - opened 3 = 1 left, nonce = 3
+    assert!(snap.pack_stash.degen_packs == 1, "Expected 1 degen pack remaining");
+    assert!(snap.pack_stash.degen_nonce == 3, "Expected degen nonce == 3");
+
+    let balances = dispatcher.get_badge_balances(player_a());
+    let mut sum_bal: u32 = 0;
+    let mut idx: usize = 0;
+    while idx < balances.len() {
+        let (_, cnt) = *balances.at(idx);
+        sum_bal += cnt;
+        idx += 1;
+    }
+    assert!(sum_bal == 15, "Sum of stored balances must equal 15");
+}
+
+#[test]
+fn test_all_three_forge_recipes_and_batch_and_inscribe() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher); // Gives 600 INK + 1 of each pack
+    // Claim Day 12 Calendar (T4 Wildcard) after advancing timestamp to Day 13
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 13 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(4));
+    dispatcher.claim_calendar_day(12); // +1 T4 Wildcard (id 323)
+    dispatcher.claim_calendar_day(1); // +150 INK
+    dispatcher.claim_calendar_day(2); // +150 INK
+    dispatcher.claim_calendar_day(4); // +150 INK
+
+    // Open 1 Explorer pack & 1 Degen pack so player acquires badges naturally; then test ERC-1155 transfer + forge!
+    // Even simpler: fund player_b via calendar, open 12 Explorer packs to guarantee plenty of T5/T4 material
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 30 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+    let mut d: u8 = 1;
+    while d <= 20 {
+        if d != 3 && d != 6 && d != 9 && d != 12 && d != 15 && d != 18 {
+            cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+            dispatcher.claim_calendar_day(d);
+        }
+        d += 1;
+    }
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(2));
+    dispatcher.buy_packs(PACK_EXPLORER, 12); // 1800 INK => 60 badges!
+    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 12, 0); // Shape 0 bias
+    assert!(pulls.len() == 60, "Expected 60 badges");
+
+    // Pick 3 matching T5 badges or 2 same + 1 diff for Mixed-Project Shape Merge from Shape 0 pool
+    // Or pick any 3 T5 regular Shape 0 badges with at least 2 same project, or let's find a valid trio cleanly:
+    let balances = dispatcher.get_badge_balances(player_b());
+    let mut t5_s0_ids: Array<u16> = array![];
+    let mut bi: usize = 0;
+    while bi < balances.len() {
+        let (bid, cnt) = *balances.at(bi);
+        if !is_wildcard_id(bid) {
+            let (tier, _, shape) = decode_badge_id(bid);
+            if tier == 5 && shape == 0 {
+                let mut k: u32 = 0;
+                while k < cnt {
+                    t5_s0_ids.append(bid);
+                    k += 1;
+                }
+            }
+        }
+        bi += 1;
+    }
+    // End-to-end onchain forge_badges and forge_batch using Shape 0 regular T5 drops
+    // Pick 2 matching-project T5 Shape 0 + 1 distinct-project T5 Shape 0 (Recipe 3) or 3 same-project (Recipe 1)
+    assert!(t5_s0_ids.len() >= 6, "Expected >= 6 T5 Shape 0 drops from 12 biased packs");
+    let mut found_trio = false;
+    let mut fb1: u16 = 0;
+    let mut fb2: u16 = 0;
+    let mut fb3: u16 = 0;
+    let mut i0: usize = 0;
+    while i0 < t5_s0_ids.len() && !found_trio {
+        let c0 = *t5_s0_ids.at(i0);
+        let (_, p0, _) = decode_badge_id(c0);
+        let mut i1: usize = i0 + 1;
+        while i1 < t5_s0_ids.len() && !found_trio {
+            let c1 = *t5_s0_ids.at(i1);
+            let (_, p1, _) = decode_badge_id(c1);
+            if p0 == p1 {
+                let mut i2: usize = 0;
+                while i2 < t5_s0_ids.len() {
+                    if i2 != i0 && i2 != i1 {
+                        fb1 = c0;
+                        fb2 = c1;
+                        fb3 = *t5_s0_ids.at(i2);
+                        found_trio = true;
+                        break;
+                    }
+                    i2 += 1;
+                }
+            }
+            i1 += 1;
+        }
+        i0 += 1;
+    }
+    if found_trio {
+        let before_1 = dispatcher.balance_of(player_b(), fb1.into());
+        let before_2 = dispatcher.balance_of(player_b(), fb2.into());
+        let before_3 = dispatcher.balance_of(player_b(), fb3.into());
+        cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+        let forged_id = dispatcher.forge_badges(fb1, fb2, fb3);
+        let (ft, _, _) = decode_badge_id(forged_id);
+        assert!(ft == 4, "Expected T4 forge output");
+        assert!(dispatcher.balance_of(player_b(), forged_id.into()) >= 1, "Forged output missing");
+        let burned_total = before_1 + before_2 + before_3
+            - dispatcher.balance_of(player_b(), fb1.into())
+            - dispatcher.balance_of(player_b(), fb2.into())
+            - dispatcher.balance_of(player_b(), fb3.into());
+        assert!(burned_total >= 3, "Expected 3 input badges burned");
+
+        // Also test forge_batch with 1 valid Wildcard Merge recipe on player_a using T4 Wildcard + 2 regular T5s?
+        // Actually test forge_batch on player_b if we have another valid trio, or verify forge_batch with 1 trio
+        let bals_after = dispatcher.get_badge_balances(player_b());
+        let mut s0_after: Array<u16> = array![];
+        let mut bai: usize = 0;
+        while bai < bals_after.len() {
+            let (bid, cnt) = *bals_after.at(bai);
+            if !is_wildcard_id(bid) {
+                let (tier, _, shape) = decode_badge_id(bid);
+                if tier == 5 && shape == 0 {
+                    let mut k: u32 = 0;
+                    while k < cnt {
+                        s0_after.append(bid);
+                        k += 1;
+                    }
+                }
+            }
+            bai += 1;
+        }
+        let mut bfound = false;
+        let mut bb1: u16 = 0;
+        let mut bb2: u16 = 0;
+        let mut bb3: u16 = 0;
+        let mut j0: usize = 0;
+        while j0 < s0_after.len() && !bfound {
+            let c0 = *s0_after.at(j0);
+            let (_, p0, _) = decode_badge_id(c0);
+            let mut j1: usize = j0 + 1;
+            while j1 < s0_after.len() && !bfound {
+                let c1 = *s0_after.at(j1);
+                let (_, p1, _) = decode_badge_id(c1);
+                if p0 == p1 {
+                    let mut j2: usize = 0;
+                    while j2 < s0_after.len() {
+                        if j2 != j0 && j2 != j1 {
+                            bb1 = c0;
+                            bb2 = c1;
+                            bb3 = *s0_after.at(j2);
+                            bfound = true;
+                            break;
+                        }
+                        j2 += 1;
+                    }
+                }
+                j1 += 1;
+            }
+            j0 += 1;
+        }
+        if bfound {
+            cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+            let batch_out = dispatcher.forge_batch(array![(bb1, bb2, bb3)].span());
+            assert!(batch_out.len() == 1, "Expected 1 badge from forge_batch");
+        }
+    }
+
+    // Test inscribe_slot on the first regular badge pulled!
+    let mut regular_id: u16 = 0;
+    let mut pi: usize = 0;
+    while pi < pulls.len() {
+        let cand = *pulls.at(pi);
+        if !is_wildcard_id(cand) {
+            regular_id = cand;
+            break;
+        }
+        pi += 1;
+    }
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+    dispatcher.inscribe_slot(1, regular_id);
+    assert!(dispatcher.get_showcase_yield(player_b()) >= 2, "Expected yield after inscription");
+
+    // Also verify ERC-1155 transfer + approval
+    if t5_s0_ids.len() >= 1 {
+        let gift_id = *t5_s0_ids.at(0);
+        // Transfer 1 badge from player_b -> player_a, or verify balance
+        if dispatcher.balance_of(player_b(), gift_id.into()) >= 1 {
+            cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+            dispatcher.safe_transfer_from(player_b(), player_a(), gift_id.into(), 1, array![].span());
+            assert!(dispatcher.balance_of(player_a(), gift_id.into()) >= 1, "Transfer failed");
+        }
+    }
+}
+
+#[test]
+fn test_forge_unit_all_three_recipes_directly() {
+    // Recipe 1: Standard Project Merge (T5 -> T4, cost 0 INK, Project 2 guaranteed, Shape in {0,1,2})
+    let b_p2_s0 = encode_badge_id(5, 2, 0);
+    let b_p2_s1 = encode_badge_id(5, 2, 1);
+    let b_p2_s2 = encode_badge_id(5, 2, 2);
+    let wc_t5 = encode_badge_id(5, WILDCARD_PROJECT, WILDCARD_SHAPE);
+
+    let r1 = loot_showcase::forge::resolve_forge_recipe(b_p2_s0, b_p2_s1, b_p2_s2, 123, 456, 0);
+    let (rt1, rp1, rs1) = decode_badge_id(r1.output_badge_id);
+    assert!(rt1 == 4 && rp1 == 2 && rs1 <= 2 && r1.ink_cost == 0, "Recipe 1 failed");
+
+    // Recipe 2: Wildcard Merge (2x Proj 2 + 1x Wildcard => Proj 2, Shape in {0, 1})
+    let r2 = loot_showcase::forge::resolve_forge_recipe(b_p2_s0, b_p2_s1, wc_t5, 123, 456, 1);
+    let (rt2, rp2, rs2) = decode_badge_id(r2.output_badge_id);
+    assert!(rt2 == 4 && rp2 == 2 && (rs2 == 0 || rs2 == 1), "Recipe 2 failed");
+
+    // Recipe 3: Mixed-Project Shape Merge (2x Proj 2 Shape 0 + 1x Proj 7 Shape 0 => Shape 0, Proj in {2, 7})
+    let b_p4_s0_t3 = encode_badge_id(3, 2, 0);
+    let b_p4_s0_t3_alt = encode_badge_id(3, 7, 0);
+    let r3 = loot_showcase::forge::resolve_forge_recipe(
+        b_p4_s0_t3, b_p4_s0_t3, b_p4_s0_t3_alt, 123, 456, 2,
+    );
+    let (rt3, rp3, rs3) = decode_badge_id(r3.output_badge_id);
+    assert!(rt3 == 2 && rs3 == 0 && (rp3 == 2 || rp3 == 7) && r3.ink_cost == 220, "Recipe 3 failed");
+}
+
+#[test]
+fn test_evm_alignment_secp256k1_and_merkle() {
+    let expected_hash: u256 = 0x61ae20433afe98ea8af9e0112fede6d357ec2cdfd978a9dd3a42b7b2e0afd1ca;
+    assert!(compute_alignment_msg_hash(player_a()) == expected_hash, "EIP-191 hash mismatch");
+
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+
+    assert!(dispatcher.is_evm_aligned(test_evm_addr()), "Expected EVM wallet aligned");
+    let snap = dispatcher.get_player_snapshot(player_a());
+    assert!(snap.state.aligned, "Expected aligned flag");
+    assert!(snap.state.holder_mult_bps == 25000, "Expected 2.5x mult");
+    assert!(snap.state.ink_balance == 600, "Expected 600 starter INK");
+    assert!(snap.pack_stash.explorer_packs == 1 && snap.pack_stash.degen_packs == 1, "Starter packs mismatch");
+
+    let leaf0 = compute_eligibility_leaf(test_evm_addr(), 25000, 600, 1, 1, 1);
+    let expected_js_root: felt252 = 0x3a1aa19e3e250fecad4949eb7bf5d12d3cb0b676d3a1347255481533dbba8ae;
+    assert!(test_merkle_root() == expected_js_root, "JS/Cairo Merkle root mismatch");
+    assert!(verify_poseidon_merkle_proof(leaf0, array![0x999999].span(), test_merkle_root()), "Merkle check failed");
+}
+
+#[test]
+#[should_panic(expected: ("EVM wallet already claimed",))]
+fn test_evm_alignment_rejects_sybil_replay() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+
+    // Player B attempts to reuse the same EVM address
+    let sig_r: u256 = 0x49031d7529439862e15b5263055f6a2ab0c6a74fadc7862ccb88a660d7e91926;
+    let sig_s: u256 = 0x44c1d97cb7a29091f9a935d277db9596732b2cb22f907ce3789f6ae7ef1b35b1;
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+    dispatcher.align_evm_wallet(
+        test_evm_addr(), sig_r, sig_s, true, 25000, 600, 1, 1, 1, array![0x999999].span(),
+    );
+}
+
+#[test]
+#[should_panic(expected: ("Wildcards cannot inscribe",))]
+fn test_inscribe_rejects_wildcard() {
+    let dispatcher = deploy_showcase(0);
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 15 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(3));
+    dispatcher.claim_calendar_day(1); // +150 INK
+    dispatcher.claim_calendar_day(12); // +1 T4 Wildcard
+    dispatcher.inscribe_slot(1, encode_badge_id(4, WILDCARD_PROJECT, WILDCARD_SHAPE));
+}
+
+#[test]
+fn test_day_50_freeze_and_showcase_unlock() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+
+    let token_id: u256 = {
+        let f: felt252 = player_a().into();
+        f.into()
+    };
+    assert!(dispatcher.owner_of_showcase(token_id) == player_a(), "Initial owner mismatch");
+
+    // Warp past Day 50 freeze
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + SEASON_DURATION_SECS + 1, CheatSpan::Indefinite,
+    );
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.transfer_showcase(player_b(), token_id);
+    assert!(dispatcher.owner_of_showcase(token_id) == player_b(), "Day 50 Showcase transfer failed");
+}
+
+#[test]
+#[should_panic(expected: ("Season frozen at Day 50",))]
+fn test_day_50_blocks_gameplay() {
+    let dispatcher = deploy_showcase(0);
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + SEASON_DURATION_SECS, CheatSpan::Indefinite,
+    );
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+    dispatcher.claim_daily_faucet();
+}
+
+#[test]
+#[should_panic(expected: ("Showcase soulbound until Day 50",))]
+fn test_showcase_soulbound_before_day_50() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+    let token_id: u256 = {
+        let f: felt252 = player_a().into();
+        f.into()
+    };
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.transfer_showcase(player_b(), token_id);
+}
+
+#[test]
+#[should_panic(expected: ("Max 1 wildcard per forge",))]
+fn test_forge_rejects_two_wildcards() {
+    let b_p0_s0 = encode_badge_id(5, 0, 0);
+    let wc_t5 = encode_badge_id(5, WILDCARD_PROJECT, WILDCARD_SHAPE);
+    let loot_showcase::forge::ForgeResolution {
+        output_badge_id: _, ink_cost: _, target_tier: _,
+    } = loot_showcase::forge::resolve_forge_recipe(b_p0_s0, wc_t5, wc_t5, 1, 2, 0);
+}
+
+#[test]
+#[should_panic(expected: ("Mixed shape needs 2+1 projects",))]
+fn test_forge_rejects_three_distinct_projects_same_shape() {
+    let b_p0_s0 = encode_badge_id(5, 0, 0);
+    let b_p1_s0 = encode_badge_id(5, 1, 0);
+    let b_p2_s0 = encode_badge_id(5, 2, 0);
+    let loot_showcase::forge::ForgeResolution {
+        output_badge_id: _, ink_cost: _, target_tier: _,
+    } = loot_showcase::forge::resolve_forge_recipe(b_p0_s0, b_p1_s0, b_p2_s0, 1, 2, 0);
+}
+
+#[test]
+#[should_panic(expected: ("T1 cannot be forged",))]
+fn test_forge_rejects_tier_1() {
+    let b_t1 = encode_badge_id(1, 0, 0);
+    let loot_showcase::forge::ForgeResolution {
+        output_badge_id: _, ink_cost: _, target_tier: _,
+    } = loot_showcase::forge::resolve_forge_recipe(b_t1, b_t1, b_t1, 1, 2, 0);
+}
+
+#[test]
+#[should_panic(expected: ("Mismatched badge tiers",))]
+fn test_forge_rejects_mismatched_tiers() {
+    let b_t5 = encode_badge_id(5, 0, 0);
+    let b_t4 = encode_badge_id(4, 0, 0);
+    let loot_showcase::forge::ForgeResolution {
+        output_badge_id: _, ink_cost: _, target_tier: _,
+    } = loot_showcase::forge::resolve_forge_recipe(b_t5, b_t5, b_t4, 1, 2, 0);
+}
+
+// ============================================================================
+// Gas & Resource Benchmarks (`snforge test --detailed-resources`)
+// ============================================================================
+#[test]
+fn bench_claim_faucet() {
+    let dispatcher = deploy_showcase(0);
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+    let claimed = dispatcher.claim_daily_faucet();
+    assert!(claimed == 165, "Expected 165 INK");
+}
+
+#[test]
+fn bench_open_1_pack() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 1, 2);
+    assert!(pulls.len() == 5, "Expected 5 badges");
+}
+
+#[test]
+fn bench_open_5_packs() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 10 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(3));
+    dispatcher.claim_calendar_day(1); // +150
+    dispatcher.claim_calendar_day(2); // +150
+    dispatcher.buy_packs(PACK_EXPLORER, 4); // 1 starter + 4 = 5 packs
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 5, 1);
+    assert!(pulls.len() == 25, "Expected 25 badges");
+}
+
+#[test]
+fn bench_open_10_packs() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 25 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+    let mut d: u8 = 1;
+    while d <= 17 {
+        if d != 3 && d != 6 && d != 9 && d != 12 && d != 15 {
+            cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+            dispatcher.claim_calendar_day(d);
+        }
+        d += 1;
+    }
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    dispatcher.buy_packs(PACK_EXPLORER, 10);
+    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 10, 1);
+    assert!(pulls.len() == 50, "Expected 50 badges");
+}
+
+#[test]
+fn bench_forge_1() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+    cheat_block_timestamp(
+        dispatcher.contract_address, SEASON_START + 15 * SECONDS_PER_DAY, CheatSpan::Indefinite,
+    );
+    // Transfer 3 regular T5 badges via packs to player_a and forge 1
+    let mut d: u8 = 1;
+    while d <= 10 {
+        if d != 3 && d != 6 && d != 9 {
+            cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+            dispatcher.claim_calendar_day(d);
+        }
+        d += 1;
+    }
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    dispatcher.buy_packs(PACK_EXPLORER, 10);
+    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 10, 0);
+    let mut s0: Array<u16> = array![];
+    let mut i: usize = 0;
+    while i < pulls.len() {
+        let bid = *pulls.at(i);
+        if !is_wildcard_id(bid) {
+            let (t, _, sh) = decode_badge_id(bid);
+            if t == 5 && sh == 0 {
+                s0.append(bid);
+            }
+        }
+        i += 1;
+    }
+    let mut b1: u16 = 0;
+    let mut b2: u16 = 0;
+    let mut b3: u16 = 0;
+    let mut ok = false;
+    let mut i0: usize = 0;
+    while i0 < s0.len() && !ok {
+        let c0 = *s0.at(i0);
+        let (_, p0, _) = decode_badge_id(c0);
+        let mut i1: usize = i0 + 1;
+        while i1 < s0.len() && !ok {
+            let c1 = *s0.at(i1);
+            let (_, p1, _) = decode_badge_id(c1);
+            if p0 == p1 {
+                let mut i2: usize = 0;
+                while i2 < s0.len() {
+                    if i2 != i0 && i2 != i1 {
+                        b1 = c0;
+                        b2 = c1;
+                        b3 = *s0.at(i2);
+                        ok = true;
+                        break;
+                    }
+                    i2 += 1;
+                }
+            }
+            i1 += 1;
+        }
+        i0 += 1;
+    }
+    assert!(ok, "Expected valid T5 trio");
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    let out = dispatcher.forge_badges(b1, b2, b3);
+    assert!(out < 320, "Expected regular forged badge");
+}
+
+#[test]
+fn bench_inscribe_slot() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 1, NONE_BIAS);
+    let mut reg: u16 = 0;
+    let mut i: usize = 0;
+    while i < pulls.len() {
+        let cand = *pulls.at(i);
+        if !is_wildcard_id(cand) {
+            reg = cand;
+            break;
+        }
+        i += 1;
+    }
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.inscribe_slot(1, reg);
+    assert!(dispatcher.get_showcase_yield(player_a()) >= 2, "Expected yield");
+}

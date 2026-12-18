@@ -3,6 +3,7 @@
 import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useShowcaseStore, getActiveTutorialStep, type PackType, PACK_CONFIGS } from '@/store/useShowcaseStore';
+import { useChainStore } from '@/store/useChainStore';
 import { THEME } from './gachaTheme';
 import { PACK_VISUAL_THEMES, SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,10 @@ export default function UnsealAltar({
   const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
   const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
+  const chainMode = useChainStore((state) => state.mode);
+  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const isChainPending =
+    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   // Feedback states for disabled interactions
   const [shakingKey, setShakingKey] = useState<string | null>(null);
@@ -46,8 +51,9 @@ export default function UnsealAltar({
   // Availability constraints
   const canOpen1 = ownedCount >= 1;
   const canOpen10 = ownedCount >= 10;
-  const canOpen50 = ownedCount >= 50;
+  const canOpen50 = chainMode === 'sepolia' ? false : ownedCount >= 50;
   const canOpenAll = ownedCount >= 1;
+  const allOpenCount = chainMode === 'sepolia' ? Math.min(20, ownedCount) : ownedCount;
 
   const handleTriggerOpen = (count: number) => {
     onBatchCountChange(count);
@@ -116,13 +122,13 @@ export default function UnsealAltar({
     },
     {
       key: 'all',
-      count: ownedCount,
+      count: allOpenCount,
       enabled: canOpenAll,
       label: (
         <span>
           Open <strong className="font-black text-sm tracking-normal">All</strong>
           <span className={`font-normal ml-1 ${canOpenAll ? 'text-white/70' : 'text-neutral-400/50'}`}>
-            ({ownedCount})
+            ({allOpenCount})
           </span>
         </span>
       ),
@@ -244,23 +250,29 @@ export default function UnsealAltar({
             <Button
               type="button"
               onClick={onQuickBuyAndOpen}
-              disabled={inkBalance < currentConfig.cost}
+              disabled={inkBalance < currentConfig.cost || isChainPending}
               className={`w-full max-w-[260px] text-xs h-9 sm:h-10 px-5 font-bold rounded-xl transition-all ${
-                inkBalance >= currentConfig.cost
+                inkBalance >= currentConfig.cost && !isChainPending
                   ? `${theme.btn} relative overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] cursor-pointer active:scale-95`
                   : CONTROL_THEMES.ctaDisabled
               }`}
             >
               <span className="inline-flex items-center gap-1">
-                Quick Buy &amp; Open 1x (-{currentConfig.cost}{' '}
-                <InkDrop
-                  className={
-                    inkBalance >= currentConfig.cost
-                      ? 'text-white fill-white/30'
-                      : 'text-neutral-500 fill-neutral-500/20'
-                  }
-                />
-                )
+                {isChainPending ? (
+                  'Submitting Starknet Tx...'
+                ) : (
+                  <>
+                    Quick Buy &amp; Open 1x (-{currentConfig.cost}{' '}
+                    <InkDrop
+                      className={
+                        inkBalance >= currentConfig.cost
+                          ? 'text-white fill-white/30'
+                          : 'text-neutral-500 fill-neutral-500/20'
+                      }
+                    />
+                    )
+                  </>
+                )}
               </span>
             </Button>
           </div>

@@ -11,6 +11,7 @@ import {
   type PackType,
   PACK_CONFIGS,
 } from '@/store/useShowcaseStore';
+import { useChainStore } from '@/store/useChainStore';
 import { PACK_THEMES, TIER_THEMES, SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 import BoosterPackVisual from '@/components/gacha/BoosterPackVisual';
 import InkDrop from '@/components/ui/InkDrop';
@@ -68,6 +69,11 @@ export default function PacksInventory({ onOpenInShrine }: PacksInventoryProps) 
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
   const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
   const firstOwnedPackType = PACK_ORDER.find((t) => (unopenedPacks[t] || 0) > 0) ?? null;
+  const chainMode = useChainStore((state) => state.mode);
+  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const onchainBuyPacks = useChainStore((state) => state.onchainBuyPacks);
+  const isChainPending =
+    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   const [buyQuantities, setBuyQuantities] = useState<Record<PackType, number>>({
     explorer: 1,
@@ -205,10 +211,16 @@ export default function PacksInventory({ onOpenInShrine }: PacksInventoryProps) 
                 <div className="flex items-center gap-2 ml-auto">
                   <Button
                     size="sm"
-                    disabled={!canAfford}
-                    onClick={() => buyPacks(type, qty)}
+                    disabled={!canAfford || isChainPending}
+                    onClick={() => {
+                      if (chainMode === 'sepolia') {
+                        void onchainBuyPacks(type, qty);
+                      } else {
+                        buyPacks(type, qty);
+                      }
+                    }}
                     className={`relative overflow-hidden h-9 px-3 sm:px-3.5 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 shrink-0 ${
-                      canAfford
+                      canAfford && !isChainPending
                         ? `${style.btn} shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] cursor-pointer active:scale-95 ${
                             activeTutorialStep === 'boughtPack' && type === 'explorer'
                               ? CONTROL_THEMES.tutorialHighlight
