@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/components/dashboard/BadgesInventory.tsx
 
 import React, { useState, useMemo } from 'react';
@@ -15,13 +14,17 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import BadgeCard from '@/components/BadgeCard';
+import { ProjectCrestIcon } from '@/components/ui/ReliquaryIcons';
+import { formatBadgeProjectName } from '@/lib/badgeVectors';
 import {
   type Badge,
   type BadgeShape,
   LOOT_PROJECTS,
   STANDARD_SHAPES,
   useShowcaseStore,
+  getActiveTutorialStep,
 } from '@/store/useShowcaseStore';
+import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 export type OrderMode = 'age' | 'tier' | 'project' | 'shape';
 export type OrderDirection = 'desc' | 'asc';
@@ -65,6 +68,10 @@ export default function BadgesInventory({
   const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
 
   const stagedBadgeId = useShowcaseStore((state) => state.stagedBadgeId);
+  const stagedSlotId = useShowcaseStore((state) => state.stagedSlotId);
+  const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
+  const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
+  const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
 
   const activeFilterCount =
     selectedTiers.length + selectedShapes.length + selectedProjects.length;
@@ -207,25 +214,40 @@ export default function BadgesInventory({
 
   const totalOwnedBadges = Object.keys(badges).length;
 
+  const firstShowcaseTutorialKey = useMemo(() => {
+    if (
+      activeTutorialStep !== 'inscribedBadge' ||
+      !isShowcaseActive ||
+      stagedSlotId === null ||
+      stagedBadgeId !== null
+    ) {
+      return null;
+    }
+    const candidate = stackedInventory.find(
+      (item) => item.count > 0 && item.projectId !== 'wildcard' && item.shape !== 'wildcard'
+    );
+    return candidate ? `${candidate.projectId}-${candidate.shape}-${candidate.tier}` : null;
+  }, [activeTutorialStep, isShowcaseActive, stagedSlotId, stagedBadgeId, stackedInventory]);
+
   return (
     <div className="flex flex-col gap-2 sm:gap-3 lg:flex-1 lg:min-h-0">
       {/* Single-Row Sorting & Filter Control Toolbar (Omits standalone "Order:" line on mobile) */}
       <div className="flex flex-col gap-2 px-0.5 shrink-0">
         <div className="flex flex-wrap items-center justify-between sm:justify-center lg:justify-between gap-1.5 sm:gap-2 text-xs text-neutral-400">
           <div className="flex items-center gap-2">
-            <span className="hidden sm:inline font-semibold uppercase tracking-wider text-[11px] text-neutral-500 shrink-0">
+            <span className={`hidden sm:inline shrink-0 ${TYPOGRAPHY_THEMES.microLabel}`}>
               Order:
             </span>
 
-            <div className="flex items-center gap-0.5 sm:gap-1 bg-neutral-950 p-1 rounded-xl border border-neutral-800">
+            <div className={`flex items-center ${CONTROL_THEMES.tabRail}`}>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => handleOrderClick('age')}
-                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 transition-all cursor-pointer ${
+                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 tracking-normal transition-all cursor-pointer ${
                   orderMode === 'age'
-                    ? 'bg-neutral-800 text-white border border-neutral-700/60 font-semibold shadow-sm'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
                 }`}
               >
                 <Clock size={12} />
@@ -237,10 +259,10 @@ export default function BadgesInventory({
                 variant="ghost"
                 size="sm"
                 onClick={() => handleOrderClick('tier')}
-                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 transition-all cursor-pointer ${
+                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 tracking-normal transition-all cursor-pointer ${
                   orderMode === 'tier'
-                    ? 'bg-neutral-800 text-white border border-neutral-700/60 font-semibold shadow-sm'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
                 }`}
               >
                 <Award size={12} />
@@ -252,10 +274,10 @@ export default function BadgesInventory({
                 variant="ghost"
                 size="sm"
                 onClick={() => handleOrderClick('project')}
-                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 transition-all cursor-pointer ${
+                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 tracking-normal transition-all cursor-pointer ${
                   orderMode === 'project'
-                    ? 'bg-neutral-800 text-white border border-neutral-700/60 font-semibold shadow-sm'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
                 }`}
               >
                 <Layers size={12} />
@@ -267,10 +289,10 @@ export default function BadgesInventory({
                 variant="ghost"
                 size="sm"
                 onClick={() => handleOrderClick('shape')}
-                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 transition-all cursor-pointer ${
+                className={`h-7 sm:h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs rounded-lg flex items-center gap-1 tracking-normal transition-all cursor-pointer ${
                   orderMode === 'shape'
-                    ? 'bg-neutral-800 text-white border border-neutral-700/60 font-semibold shadow-sm'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
                 }`}
               >
                 <Shapes size={12} />
@@ -286,16 +308,16 @@ export default function BadgesInventory({
             variant="ghost"
             size="sm"
             onClick={() => setIsFilterOpen((prev) => !prev)}
-            className={`h-9 px-3 rounded-xl border text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+            className={`h-9 px-3 rounded-xl text-[11px] sm:text-xs font-semibold tracking-normal flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
               isFilterOpen || activeFilterCount > 0
-                ? 'border-emerald-700/60 bg-emerald-950/35 text-emerald-300 hover:bg-emerald-900/40'
-                : 'border-neutral-800 bg-neutral-900/80 text-neutral-300 hover:bg-neutral-800 hover:text-white'
+                ? CONTROL_THEMES.chipActive
+                : CONTROL_THEMES.chipIdle
             }`}
           >
             <SlidersHorizontal size={12} />
             <span>Filter</span>
             {activeFilterCount > 0 && (
-              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-neutral-950 font-mono text-[10px] font-extrabold flex items-center justify-center leading-none">
+              <span className={CONTROL_THEMES.alertPill}>
                 {activeFilterCount}
               </span>
             )}
@@ -304,9 +326,9 @@ export default function BadgesInventory({
 
         {/* Structured 3-Row Multi-Select Filter Drawer */}
         {isFilterOpen && (
-          <div className="w-full rounded-xl border border-neutral-800 bg-neutral-950/95 p-2.5 sm:p-3 flex flex-col gap-2 text-[11px] animate-in fade-in duration-150">
-            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-neutral-800/80">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+          <div className={`w-full p-2.5 sm:p-3 flex flex-col gap-2 text-[11px] animate-in fade-in duration-150 ${SURFACE_THEMES.panelCompact}`}>
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-bronze-bright/12">
+              <span className={TYPOGRAPHY_THEMES.microLabel}>
                 {activeFilterCount > 0
                   ? `Active Filters (${activeFilterCount})`
                   : 'Filter Badges (Multi-Select)'}
@@ -317,7 +339,7 @@ export default function BadgesInventory({
                   <button
                     type="button"
                     onClick={clearAllFilters}
-                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-neutral-800 bg-neutral-900/80 text-neutral-300 hover:bg-neutral-800 hover:text-white text-[10px] font-mono font-bold transition-all active:scale-95 cursor-pointer"
+                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold tracking-normal transition-all active:scale-95 cursor-pointer ${CONTROL_THEMES.ctaSecondary}`}
                   >
                     <span>Reset</span>
                   </button>
@@ -328,7 +350,7 @@ export default function BadgesInventory({
                   type="button"
                   aria-label="Close Filter Drawer"
                   onClick={() => setIsFilterOpen(false)}
-                  className="w-7 h-7 rounded-full border border-red-900/60 bg-red-950/40 text-red-300 hover:border-red-600 hover:bg-red-900/60 hover:text-white flex items-center justify-center shrink-0 aspect-square transition-all active:scale-95 cursor-pointer"
+                  className={`${CONTROL_THEMES.dismissBtn} w-7 h-7 sm:w-7 sm:h-7 active:scale-95`}
                 >
                   <X size={13} />
                 </button>
@@ -337,7 +359,7 @@ export default function BadgesInventory({
 
             {/* Row 1: Tier */}
             <div className="flex items-start gap-2 min-w-0">
-              <span className="w-14 shrink-0 pt-1 font-mono text-[10px] uppercase tracking-wider text-neutral-500">
+              <span className={`w-14 shrink-0 pt-1 ${TYPOGRAPHY_THEMES.microLabel}`}>
                 Tier:
               </span>
               <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
@@ -348,10 +370,10 @@ export default function BadgesInventory({
                       key={t}
                       type="button"
                       onClick={() => toggleTier(t)}
-                      className={`h-7 px-2.5 rounded-lg border font-mono font-bold transition-colors cursor-pointer ${
+                      className={`h-7 px-2.5 rounded-lg border transition-colors cursor-pointer ${TYPOGRAPHY_THEMES.numericValue} ${
                         active
                           ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-300'
-                          : 'border-neutral-800 bg-neutral-900/80 text-neutral-400 hover:text-neutral-200'
+                          : CONTROL_THEMES.chipIdle
                       }`}
                     >
                       T{t}
@@ -363,7 +385,7 @@ export default function BadgesInventory({
 
             {/* Row 2: Shape */}
             <div className="flex items-start gap-2 min-w-0">
-              <span className="w-14 shrink-0 pt-1 font-mono text-[10px] uppercase tracking-wider text-neutral-500">
+              <span className={`w-14 shrink-0 pt-1 ${TYPOGRAPHY_THEMES.microLabel}`}>
                 Shape:
               </span>
               <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
@@ -374,10 +396,10 @@ export default function BadgesInventory({
                       key={s}
                       type="button"
                       onClick={() => toggleShape(s)}
-                      className={`h-7 px-2.5 rounded-lg border capitalize font-medium transition-colors cursor-pointer ${
+                      className={`h-7 px-2.5 rounded-lg border capitalize font-medium tracking-normal transition-colors cursor-pointer ${
                         active
                           ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-300'
-                          : 'border-neutral-800 bg-neutral-900/80 text-neutral-400 hover:text-neutral-200'
+                          : CONTROL_THEMES.chipIdle
                       }`}
                     >
                       {s}
@@ -389,10 +411,10 @@ export default function BadgesInventory({
 
             {/* Row 3: Project */}
             <div className="flex items-start gap-2 min-w-0">
-              <span className="w-14 shrink-0 pt-1 font-mono text-[10px] uppercase tracking-wider text-neutral-500">
+              <span className={`w-14 shrink-0 pt-1 ${TYPOGRAPHY_THEMES.microLabel}`}>
                 Project:
               </span>
-              <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
+              <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto custom-scrollbar pr-1">
                 {LOOT_PROJECTS.map((proj) => {
                   const active = selectedProjects.includes(proj);
                   return (
@@ -400,13 +422,14 @@ export default function BadgesInventory({
                       key={proj}
                       type="button"
                       onClick={() => toggleProject(proj)}
-                      className={`h-7 px-2.5 rounded-lg border capitalize font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border capitalize font-medium tracking-normal whitespace-nowrap transition-colors cursor-pointer ${
                         active
                           ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-300'
-                          : 'border-neutral-800 bg-neutral-900/80 text-neutral-400 hover:text-neutral-200'
+                          : CONTROL_THEMES.chipIdle
                       }`}
                     >
-                      {proj}
+                      <ProjectCrestIcon projectId={proj} size={13} className="shrink-0" />
+                      <span>{proj}</span>
                     </button>
                   );
                 })}
@@ -418,14 +441,14 @@ export default function BadgesInventory({
 
       {/* Badges Grid Card (pb-14 on mobile ensures bottom row scrolls clear of floating cog) */}
       <Card
-        className={`bg-neutral-900 border-neutral-800 flex-1 flex flex-col lg:min-h-0 ${
+        className={`${SURFACE_THEMES.panel} ring-0 flex-1 flex flex-col lg:min-h-0 ${
           isCompactMobile ? 'min-h-0 py-2.5 sm:py-4 lg:py-5' : 'min-h-[550px]'
         }`}
       >
         <CardContent className="p-2.5 sm:p-4 lg:p-5 flex-1 flex flex-col lg:min-h-0">
           {totalOwnedBadges === 0 ? (
             <div
-              className={`flex-1 flex items-center justify-center border border-dashed border-neutral-800 rounded-lg bg-neutral-950/50 ${
+              className={`flex-1 flex items-center justify-center ${SURFACE_THEMES.well} ${
                 isCompactMobile ? 'min-h-[200px] lg:min-h-0' : 'min-h-[400px] lg:min-h-0'
               }`}
             >
@@ -433,7 +456,7 @@ export default function BadgesInventory({
             </div>
           ) : stackedInventory.length === 0 ? (
             <div
-              className={`flex-1 flex flex-col items-center justify-center gap-2.5 border border-dashed border-neutral-800 rounded-lg bg-neutral-950/50 p-4 ${
+              className={`flex-1 flex flex-col items-center justify-center gap-2.5 p-4 ${SURFACE_THEMES.well} ${
                 isCompactMobile ? 'min-h-[200px] lg:min-h-0' : 'min-h-[400px] lg:min-h-0'
               }`}
             >
@@ -445,7 +468,7 @@ export default function BadgesInventory({
                 size="sm"
                 variant="outline"
                 onClick={clearAllFilters}
-                className="h-8 px-3.5 text-xs border-neutral-700 bg-neutral-900 hover:bg-neutral-800 text-neutral-200 cursor-pointer"
+                className={`h-8 px-3.5 text-xs rounded-lg cursor-pointer ${CONTROL_THEMES.ctaSecondary}`}
               >
                 Reset Filters
               </Button>
@@ -478,23 +501,46 @@ export default function BadgesInventory({
                     (activeForgeTier !== null && stackedBadge.tier !== activeForgeTier));
                 const isShowcaseDisabled = isShowcaseActive && isWildcard;
                 const isCardDisabled = isForgeDisabled || isShowcaseDisabled;
+                const isItemSelected = slottedCount > 0 || isStaged;
+                const isMutedItem = isCardDisabled || remainingCount === 0;
+                const stackKey = `${stackedBadge.projectId}-${stackedBadge.shape}-${stackedBadge.tier}`;
+                const isTutorialHighlighted = firstShowcaseTutorialKey === stackKey;
 
                 return (
-                  <BadgeCard
-                    key={`${stackedBadge.projectId}-${stackedBadge.shape}-${stackedBadge.tier}`}
-                    tier={stackedBadge.tier}
-                    projectId={stackedBadge.projectId}
-                    shape={stackedBadge.shape}
-                    count={remainingCount}
-                    isSelected={slottedCount > 0 || isStaged}
-                    isSlottedOut={remainingCount === 0}
-                    isDisabled={isCardDisabled}
-                    onClick={() => {
-                      if (remainingCount > 0 && !isCardDisabled) {
-                        onBadgeClick(stackedBadge);
-                      }
-                    }}
-                  />
+                  <div
+                    key={stackKey}
+                    className={`flex flex-col items-center gap-1 min-w-0 ${
+                      isTutorialHighlighted
+                        ? `rounded-xl p-1 -m-1 ${CONTROL_THEMES.tutorialHighlight}`
+                        : ''
+                    }`}
+                  >
+                    <BadgeCard
+                      tier={stackedBadge.tier}
+                      projectId={stackedBadge.projectId}
+                      shape={stackedBadge.shape}
+                      count={remainingCount}
+                      isSelected={isItemSelected}
+                      isSlottedOut={remainingCount === 0}
+                      isDisabled={isCardDisabled}
+                      onClick={() => {
+                        if (remainingCount > 0 && !isCardDisabled) {
+                          onBadgeClick(stackedBadge);
+                        }
+                      }}
+                    />
+                    <span
+                      className={`w-full text-center text-[10px] sm:text-[11px] font-sans font-medium tracking-normal leading-tight truncate px-0.5 select-none pointer-events-none transition-colors ${
+                        isMutedItem
+                          ? 'text-neutral-600'
+                          : isItemSelected
+                            ? 'text-emerald-300'
+                            : 'text-neutral-400'
+                      }`}
+                    >
+                      {formatBadgeProjectName(stackedBadge.projectId, isWildcard)}
+                    </span>
+                  </div>
                 );
               })}
             </div>

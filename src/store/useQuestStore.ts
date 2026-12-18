@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/store/useQuestStore.ts
 
 import { create } from 'zustand';

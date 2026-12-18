@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/components/rewards/SeasonalRewardsTab.tsx
 
 import React, { useRef, useEffect } from 'react';
@@ -6,6 +5,7 @@ import CalendarDayCard from './CalendarDayCard';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
 import { Button } from '@/components/ui/button';
 import { Calendar, Zap, ShieldCheck, Target } from 'lucide-react';
+import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 interface SeasonalRewardsTabProps {
   currentEpochDay: number;
@@ -49,45 +49,45 @@ export default function SeasonalRewardsTab({
   return (
     <div className="flex flex-col gap-3.5">
       {/* 1. Header Metrics Ribbon */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 p-2.5 sm:p-3.5 rounded-xl border border-neutral-800 bg-neutral-950/60">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center shrink-0">
+      <div className={`grid grid-cols-3 gap-2 sm:gap-3 p-2.5 sm:p-3 ${SURFACE_THEMES.well}`}>
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="hidden sm:flex w-8 h-8 rounded-lg bg-obsidian-900/80 border border-bronze-bright/15 items-center justify-center shrink-0">
             <Calendar size={14} className="text-purple-400" />
           </div>
-          <div>
-            <span className="text-[9px] font-mono uppercase text-neutral-500 block leading-tight">
-              Season Track
+          <div className="min-w-0">
+            <span className={`${TYPOGRAPHY_THEMES.microLabel} text-[10px] block leading-tight truncate`}>
+              Claimed
             </span>
-            <span className="text-xs font-mono font-bold text-neutral-200">
-              Day {currentProgressDay} / 40
+            <span className={`text-xs text-ivory ${TYPOGRAPHY_THEMES.numericValue}`}>
+              {claimedCalendarDays.length} / 40
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="hidden sm:flex w-8 h-8 rounded-lg bg-obsidian-900/80 border border-bronze-bright/15 items-center justify-center shrink-0">
             <Zap size={14} className="text-amber-400" />
           </div>
-          <div>
-            <span className="text-[9px] font-mono uppercase text-neutral-500 block leading-tight">
-              Daily Claim Bonus
+          <div className="min-w-0">
+            <span className={`${TYPOGRAPHY_THEMES.microLabel} text-[10px] block leading-tight truncate`}>
+              Faucet Boost
             </span>
-            <span className="text-xs font-mono font-bold text-amber-400">
-              +{cumulativeBoost}% Additive
+            <span className={`text-xs text-amber-400 ${TYPOGRAPHY_THEMES.numericValue}`}>
+              +{cumulativeBoost}%
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="hidden sm:flex w-8 h-8 rounded-lg bg-obsidian-900/80 border border-bronze-bright/15 items-center justify-center shrink-0">
             <ShieldCheck size={14} className="text-emerald-400" />
           </div>
-          <div>
-            <span className="text-[9px] font-mono uppercase text-neutral-500 block leading-tight">
-              Pity Buffer
+          <div className="min-w-0">
+            <span className={`${TYPOGRAPHY_THEMES.microLabel} text-[10px] block leading-tight truncate`}>
+              Grace Days
             </span>
-            <span className="text-xs font-mono font-bold text-emerald-400">
-              10 Pity Days
+            <span className={`text-xs text-emerald-400 ${TYPOGRAPHY_THEMES.numericValue}`}>
+              10 Days
             </span>
           </div>
         </div>
@@ -95,15 +95,15 @@ export default function SeasonalRewardsTab({
 
       {/* 2. Track Navigation Bar (Jump to Day stays permanently accessible) */}
       <div className="flex items-center justify-between gap-2 px-1">
-        <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-neutral-300">
-          Season Track
+        <span className={`${TYPOGRAPHY_THEMES.sectionTitle} text-xs sm:text-sm`}>
+          40-Day Milestones
         </span>
 
         <Button
           variant="outline"
           size="sm"
           onClick={handleJumpToToday}
-          className="h-6 sm:h-7 px-2.5 text-[10px] sm:text-[11px] font-mono border-neutral-800 bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white rounded-lg flex items-center gap-1 cursor-pointer shrink-0"
+          className={`h-7 px-2.5 text-[11px] font-medium rounded-lg flex items-center gap-1 cursor-pointer shrink-0 ${CONTROL_THEMES.ctaSecondary}`}
         >
           <Target size={11} className="text-emerald-400" />
           <span>Jump to Day {currentProgressDay}</span>

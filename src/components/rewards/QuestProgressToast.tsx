@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/components/rewards/QuestProgressToast.tsx
 
 import React, { useEffect } from 'react';
@@ -6,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useQuestStore } from '@/store/useQuestStore';
 import { Target, CheckCircle2, Flame, Package } from 'lucide-react';
 import InkDrop from '@/components/ui/InkDrop';
+import { SURFACE_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 const TOAST_DURATION_MS = 3000;
 
@@ -50,14 +50,14 @@ export default function QuestProgressToast() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.97 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className={`relative overflow-hidden rounded-xl px-3.5 py-2.5 sm:px-4 sm:py-3 md:px-5 md:py-3.5 shadow-2xl backdrop-blur-md border ${
+            className={`relative overflow-hidden px-3.5 py-2.5 sm:px-4 sm:py-3 md:px-5 md:py-3.5 shadow-2xl backdrop-blur-md ${SURFACE_THEMES.hudBar} ${
               activeToast.isCompleted
-                ? 'bg-neutral-950/95 border-emerald-500/80 shadow-[0_8px_30px_rgba(16,185,129,0.28)]'
-                : 'bg-neutral-950/92 border-neutral-700/85 shadow-[0_8px_28px_rgba(0,0,0,0.7)]'
+                ? 'border-emerald-500/75 shadow-[0_8px_30px_rgba(16,185,129,0.28)]'
+                : 'shadow-[0_8px_28px_rgba(0,0,0,0.75)]'
             }`}
           >
             {/* Slim Top 3-Second Countdown Indicator */}
-            <div className="absolute top-0 left-0 right-0 h-[3px] bg-neutral-800/80 overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-[3px] bg-obsidian-800/80 overflow-hidden">
               <motion.div
                 key={`timer-${activeToast.id}-${activeToast.currentProgress}`}
                 initial={{ scaleX: 1 }}
@@ -78,17 +78,17 @@ export default function QuestProgressToast() {
               <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 min-w-0">
                   {getToastIcon(activeToast.type, activeToast.isCompleted)}
-                  <span className="text-xs sm:text-sm md:text-[15px] font-bold text-neutral-100 truncate">
+                  <span className="text-xs sm:text-sm md:text-[15px] font-bold text-ivory truncate">
                     {activeToast.title}
                   </span>
                 </div>
 
                 {activeToast.isCompleted ? (
-                  <span className="text-[11px] sm:text-xs md:text-sm font-mono font-bold text-emerald-300 bg-emerald-950/80 border border-emerald-700/70 px-2 py-0.5 rounded-md shrink-0">
-                    +{activeToast.rewardInk} <InkDrop/>
+                  <span className={`text-[11px] sm:text-xs md:text-sm text-emerald-300 bg-emerald-950/80 border border-emerald-700/70 px-2 py-0.5 rounded-md shrink-0 ${TYPOGRAPHY_THEMES.numericValue}`}>
+                    +{activeToast.rewardInk} <InkDrop />
                   </span>
                 ) : (
-                  <span className="text-[11px] sm:text-xs font-mono font-medium text-neutral-400 shrink-0">
+                  <span className={`text-[11px] sm:text-xs font-medium text-neutral-400 shrink-0 ${TYPOGRAPHY_THEMES.numericValue}`}>
                     {progressPercent}%
                   </span>
                 )}
@@ -96,7 +96,7 @@ export default function QuestProgressToast() {
 
               {/* Bottom Row: Full-Width Progress Bar + Numeric Count */}
               <div className="flex items-center gap-2.5">
-                <div className="flex-1 h-1.5 sm:h-2 md:h-2.5 rounded-full bg-neutral-800/90 border border-neutral-700/60 overflow-hidden">
+                <div className="flex-1 h-1.5 sm:h-2 md:h-2.5 rounded-full bg-obsidian-950 border border-bronze-bright/15 overflow-hidden">
                   <div
                     className={`h-full transition-all duration-300 ${
                       activeToast.isCompleted
@@ -108,7 +108,7 @@ export default function QuestProgressToast() {
                 </div>
 
                 <span
-                  className={`text-[11px] sm:text-xs md:text-[13px] font-mono font-semibold shrink-0 tabular-nums ${
+                  className={`text-[11px] sm:text-xs md:text-[13px] font-semibold shrink-0 ${TYPOGRAPHY_THEMES.numericValue} ${
                     activeToast.isCompleted ? 'text-emerald-400' : 'text-neutral-300'
                   }`}
                 >

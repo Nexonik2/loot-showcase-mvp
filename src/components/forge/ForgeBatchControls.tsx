@@ -1,10 +1,10 @@
-// Run inside: frontend/
 // src/components/forge/ForgeBatchControls.tsx
 
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { RotateCcw, Plus, Minus, Wand2, Droplet } from 'lucide-react';
+import { RotateCcw, Plus, Minus, Wand2 } from 'lucide-react';
 import InkDrop from '@/components/ui/InkDrop';
+import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 interface ForgeBatchControlsProps {
   batchCount: number;
@@ -17,6 +17,7 @@ interface ForgeBatchControlsProps {
   onAutoFill: () => void;
   onClearForge: () => void;
   hasAutoFillCandidate: boolean;
+  highlightAutoFill?: boolean;
   disabled?: boolean;
 }
 
@@ -31,6 +32,7 @@ export default function ForgeBatchControls({
   onAutoFill,
   onClearForge,
   hasAutoFillCandidate,
+  highlightAutoFill = false,
   disabled = false,
 }: ForgeBatchControlsProps) {
   const roundedCost = Math.round(costPerCraft);
@@ -64,8 +66,10 @@ export default function ForgeBatchControls({
             disabled={!hasAutoFillCandidate || disabled}
             className={`h-9 px-3 text-xs font-semibold rounded-xl border transition-all flex items-center justify-center gap-1.5 ${
               hasAutoFillCandidate && !disabled
-                ? 'border-emerald-700/60 bg-emerald-950/30 text-emerald-400 hover:bg-emerald-900/40 hover:border-emerald-500 hover:text-emerald-200 cursor-pointer shadow-sm active:scale-95'
-                : 'border-white/10 bg-white/5 text-neutral-400/60 opacity-50 cursor-not-allowed pointer-events-none'
+                ? `border-emerald-700/60 bg-emerald-950/35 text-emerald-300 hover:bg-emerald-900/45 hover:border-emerald-500 hover:text-emerald-100 cursor-pointer shadow-sm active:scale-95 ${
+                    highlightAutoFill ? CONTROL_THEMES.tutorialHighlight : ''
+                  }`
+                : `${CONTROL_THEMES.ctaDisabled} opacity-50 pointer-events-none`
             }`}
             title="Autofill Forge: Auto-slots the highest-tier valid trio from inventory"
           >
@@ -76,17 +80,17 @@ export default function ForgeBatchControls({
             <span>Autofill</span>
           </Button>
 
-          {/* Clear Forge Button (Standardized Neutral Secondary Control, 36px height) */}
+          {/* Clear Forge Button (Standardized Secondary Control, 36px height) */}
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={onClearForge}
             disabled={slottedCount === 0 || disabled}
-            className={`h-9 px-3 text-xs font-medium rounded-xl border transition-all flex items-center justify-center gap-1.5 ${
+            className={`h-9 px-3 text-xs font-medium rounded-xl transition-all flex items-center justify-center gap-1.5 ${
               slottedCount > 0 && !disabled
-                ? 'border-neutral-800 bg-neutral-900/80 text-neutral-300 hover:bg-neutral-800 hover:text-white cursor-pointer shadow-sm active:scale-95'
-                : 'border-white/10 bg-white/5 text-neutral-400/60 opacity-40 cursor-not-allowed pointer-events-none'
+                ? `${CONTROL_THEMES.ctaSecondary} cursor-pointer active:scale-95`
+                : `${CONTROL_THEMES.ctaDisabled} opacity-45 pointer-events-none`
             }`}
             title="Clear all badges currently slotted on the forge altar"
           >
@@ -97,26 +101,26 @@ export default function ForgeBatchControls({
 
         {/* Total Cost Counter */}
         {isValidRecipe && (
-        <div className="text-xs font-mono px-1 whitespace-nowrap">
-          <span className="text-neutral-400">Total: </span>
-          <span className={`font-bold ${canAfford ? 'text-white' : 'text-red-400'}`}>
-            {totalCost.toLocaleString()}
-          </span>{' '}
-          <InkDrop
-            className={
-              canAfford
-                ? 'text-emerald-400 fill-emerald-400/25'
-                : 'text-red-400 fill-red-400/25'
-            }
-          />
-  </div>
-)}
+          <div className={`text-xs px-1 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
+            <span className="font-sans font-medium text-neutral-400">Total: </span>
+            <span className={`font-bold ${canAfford ? 'text-ivory' : 'text-red-400'}`}>
+              {totalCost.toLocaleString()}
+            </span>{' '}
+            <InkDrop
+              className={
+                canAfford
+                  ? 'text-emerald-400 fill-emerald-400/25'
+                  : 'text-red-400 fill-red-400/25'
+              }
+            />
+          </div>
+        )}
       </div>
 
       {/* Stepper Toolbar */}
       {isValidRecipe && (
-        <div className="flex items-center justify-between p-1.5 rounded-xl border border-neutral-800 bg-neutral-900/90 shadow-inner">
-          <span className="text-[10px] font-mono uppercase text-neutral-400 ml-2 font-bold tracking-wider">
+        <div className={`flex items-center justify-between p-1.5 ${SURFACE_THEMES.well}`}>
+          <span className="text-[11px] font-sans font-semibold text-neutral-400 ml-2 tracking-normal">
             Batch Multiplier
           </span>
 
@@ -128,10 +132,10 @@ export default function ForgeBatchControls({
               size="sm"
               onClick={() => onBatchChange(Math.max(1, batchCount - 1))}
               disabled={batchCount <= 1 || disabled}
-              className={`h-8 w-8 p-0 rounded-lg border font-bold transition-all ${
+              className={`h-8 w-8 p-0 rounded-lg font-bold transition-all ${
                 batchCount > 1 && !disabled
-                  ? 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:bg-neutral-700 hover:text-white cursor-pointer active:scale-95'
-                  : 'border-white/10 bg-white/5 text-neutral-500 opacity-40 cursor-not-allowed pointer-events-none'
+                  ? `${CONTROL_THEMES.chipIdle} cursor-pointer active:scale-95`
+                  : `${CONTROL_THEMES.ctaDisabled} opacity-45 pointer-events-none`
               }`}
               title="Decrease batch size"
             >
@@ -139,7 +143,7 @@ export default function ForgeBatchControls({
             </Button>
 
             {/* Current Multiplier Display */}
-            <div className="min-w-[44px] h-8 px-2 rounded-lg bg-neutral-950 border border-neutral-800 flex items-center justify-center font-mono font-bold text-xs text-white">
+            <div className={`min-w-[44px] h-8 px-2 flex items-center justify-center text-xs text-ivory ${SURFACE_THEMES.pillRecessed} ${TYPOGRAPHY_THEMES.numericValue}`}>
               {batchCount}x
             </div>
 
@@ -150,10 +154,10 @@ export default function ForgeBatchControls({
               size="sm"
               onClick={() => onBatchChange(Math.min(maxBatchCount, batchCount + 1))}
               disabled={batchCount >= maxBatchCount || disabled}
-              className={`h-8 w-8 p-0 rounded-lg border font-bold transition-all ${
+              className={`h-8 w-8 p-0 rounded-lg font-bold transition-all ${
                 batchCount < maxBatchCount && !disabled
-                  ? 'border-neutral-700 bg-neutral-800 text-neutral-200 hover:bg-neutral-700 hover:text-white cursor-pointer active:scale-95'
-                  : 'border-white/10 bg-white/5 text-neutral-500 opacity-40 cursor-not-allowed pointer-events-none'
+                  ? `${CONTROL_THEMES.chipIdle} cursor-pointer active:scale-95`
+                  : `${CONTROL_THEMES.ctaDisabled} opacity-45 pointer-events-none`
               }`}
               title="Increase batch size"
             >
@@ -167,12 +171,12 @@ export default function ForgeBatchControls({
               size="sm"
               onClick={handleMaxOrReset}
               disabled={(maxBatchCount <= 1 && batchCount <= 1) || disabled}
-              className={`h-8 px-3 rounded-lg border font-bold text-xs transition-all flex items-center gap-1 ${
+              className={`h-8 px-3 rounded-lg font-bold text-xs transition-all flex items-center gap-1 ${
                 isAtMax
-                  ? 'border-amber-700/60 bg-amber-950/30 text-amber-400 hover:bg-amber-900/50 hover:border-amber-500 hover:text-white cursor-pointer active:scale-95'
+                  ? 'border border-amber-700/60 bg-amber-950/35 text-amber-300 hover:bg-amber-900/50 hover:border-amber-500 hover:text-white cursor-pointer active:scale-95'
                   : maxBatchCount > 1 && !disabled
-                    ? 'border-neutral-700 bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white cursor-pointer active:scale-95'
-                    : 'border-white/10 bg-white/5 text-neutral-500 opacity-40 cursor-not-allowed pointer-events-none'
+                    ? `${CONTROL_THEMES.chipIdle} cursor-pointer active:scale-95`
+                    : `${CONTROL_THEMES.ctaDisabled} opacity-45 pointer-events-none`
               }`}
             >
               {isAtMax ? (

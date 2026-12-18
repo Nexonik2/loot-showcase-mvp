@@ -1,11 +1,11 @@
-// Run inside: frontend/
 // src/components/forge/ForgeAnvilTrigger.tsx
 
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { motion } from 'framer-motion';
-import { Hammer, Sparkles, AlertCircle } from 'lucide-react';
+import { Hammer, AlertCircle } from 'lucide-react';
 import InkDrop from '@/components/ui/InkDrop';
+import { CONTROL_THEMES } from '@/lib/theme';
 
 interface ForgeAnvilTriggerProps {
   isValid: boolean;
@@ -15,6 +15,7 @@ interface ForgeAnvilTriggerProps {
   batchCount: number;
   slottedCount: number;
   strikeStep: number;
+  highlightForge?: boolean;
   onStrike: () => void;
 }
 
@@ -26,15 +27,16 @@ export default function ForgeAnvilTrigger({
   batchCount,
   slottedCount,
   strikeStep,
+  highlightForge = false,
   onStrike,
 }: ForgeAnvilTriggerProps) {
   const isReady = isValid && canAfford && !isForging;
 
   const renderButtonContent = () => {
     if (isForging) {
-      if (strikeStep === 1) return <span>Striking Anvil... (Ping)</span>;
-      if (strikeStep === 2) return <span>Forging Core... (Clang)</span>;
-      if (strikeStep === 3) return <span>Transmuting... (Crunch)</span>;
+      if (strikeStep === 1) return <span>Striking Anvil...</span>;
+      if (strikeStep === 2) return <span>Forging Core...</span>;
+      if (strikeStep === 3) return <span>Transmuting...</span>;
       return <span>Quenching Ingot...</span>;
     }
 
@@ -75,12 +77,14 @@ export default function ForgeAnvilTrigger({
           type="button"
           onClick={onStrike}
           disabled={!isReady}
-          className={`w-full h-11 text-xs font-bold rounded-xl tracking-wider uppercase transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer ${
+          className={`w-full h-11 text-xs sm:text-[13px] font-bold rounded-xl tracking-normal transition-all flex items-center justify-center gap-2 ${
             isReady
-              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-emerald-950/60 ring-1 ring-emerald-400/40 active:scale-[0.99]'
+              ? `${CONTROL_THEMES.ctaGlossyEmerald} cursor-pointer active:scale-[0.99] ${
+                  highlightForge ? CONTROL_THEMES.tutorialHighlight : ''
+                }`
               : isForging
-                ? 'bg-neutral-800 text-amber-300 border border-amber-500/50 cursor-wait'
-                : 'bg-neutral-900 border border-neutral-800 text-neutral-500 cursor-not-allowed opacity-60'
+                ? 'border border-amber-400/60 bg-gradient-to-b from-amber-950/75 to-obsidian-950 text-amber-200 cursor-wait shadow-md'
+                : CONTROL_THEMES.ctaDisabled
           }`}
         >
           <motion.div
@@ -109,10 +113,6 @@ export default function ForgeAnvilTrigger({
           <span className="text-[11px] sm:text-xs truncate">
             {renderButtonContent()}
           </span>
-
-          {isReady && (
-            <Sparkles size={14} className="text-emerald-300 animate-pulse shrink-0" />
-          )}
         </Button>
       </motion.div>
 

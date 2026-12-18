@@ -1,0 +1,239 @@
+// src/components/dashboard/TutorialStrip.tsx
+
+import React, { useMemo } from 'react';
+import { CheckCircle2 } from 'lucide-react';
+import {
+  useShowcaseStore,
+  DEFAULT_TUTORIAL_PROGRESS,
+  TUTORIAL_STEP_ORDER,
+  TUTORIAL_REWARDS,
+  type TutorialProgress,
+  type TutorialStepId,
+} from '@/store/useShowcaseStore';
+import { findCleanInventoryCandidate } from '@/lib/forgeHeuristics';
+import { formatBadgeProjectName } from '@/lib/badgeVectors';
+import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
+import { Button } from '@/components/ui/button';
+import InkDrop from '@/components/ui/InkDrop';
+
+interface TutorialStripProps {
+  onOpenRewards: () => void;
+  onGoToPacks: () => void;
+  onGoToGacha: () => void;
+  onGoToShowcase: () => void;
+  onGoToForge: () => void;
+}
+
+interface TutorialStepSpec {
+  id: TutorialStepId;
+  title: string;
+  description: string;
+  rewardBadge: React.ReactNode;
+  ctaLabel: string;
+  onAction: () => void;
+}
+
+export default function TutorialStrip({
+  onOpenRewards,
+  onGoToPacks,
+  onGoToGacha,
+  onGoToShowcase,
+  onGoToForge,
+}: TutorialStripProps) {
+  const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
+  const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
+  const tutorialStarterProject = useShowcaseStore((state) => state.tutorialStarterProject);
+  const dismissTutorial = useShowcaseStore((state) => state.dismissTutorial);
+  const claimTutorialCompletion = useShowcaseStore((state) => state.claimTutorialCompletion);
+  const badges = useShowcaseStore((state) => state.badges);
+  const inkBalance = useShowcaseStore((state) => state.inkBalance);
+
+  const hasForgeCandidate = useMemo(
+    () => findCleanInventoryCandidate(badges) !== null,
+    [badges]
+  );
+
+  if (tutorialDismissed) {
+    return null;
+  }
+
+  const progress: TutorialProgress = {
+    ...DEFAULT_TUTORIAL_PROGRESS,
+    ...tutorialProgress,
+  };
+
+  const activeIndex = TUTORIAL_STEP_ORDER.findIndex((key) => !progress[key]);
+
+  if (activeIndex === -1) {
+    return (
+      <aside
+        aria-label="Playtester Tutorial Complete"
+        className={`w-full px-3 py-2 sm:px-4 sm:py-2.5 border-bronze-bright/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4 shrink-0 ${SURFACE_THEMES.panelCompact}`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+          <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0">
+            <span className={`text-xs sm:text-[13px] text-emerald-300 shrink-0 ${TYPOGRAPHY_THEMES.cardTitle}`}>
+              Tutorial Complete
+            </span>
+            <span className="text-[11px] sm:text-xs text-neutral-300 tracking-normal leading-snug">
+              You&apos;ve mastered the core loop — claim your bonus INK to keep collecting and building synergies!
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 justify-end">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => claimTutorialCompletion()}
+            className={`h-8 px-3.5 rounded-lg text-xs font-semibold tracking-normal cursor-pointer active:scale-95 transition-all inline-flex items-center gap-1 ${CONTROL_THEMES.ctaGlossyEmerald} ${CONTROL_THEMES.tutorialHighlight}`}
+          >
+            <span>Claim +{TUTORIAL_REWARDS.completion}</span>
+            <InkDrop className="text-white fill-white/30" />
+          </Button>
+        </div>
+      </aside>
+    );
+  }
+
+  const starterProjectLabel = tutorialStarterProject
+    ? formatBadgeProjectName(tutorialStarterProject)
+    : null;
+
+  const stepById: Record<TutorialStepId, TutorialStepSpec> = {
+    claimedInk: {
+      id: 'claimedInk',
+      title: 'Claim Starting INK',
+      description: 'Open Rewards to claim your Daily Faucet & Day 1 Calendar gift.',
+      rewardBadge: (
+        <>
+          +{TUTORIAL_REWARDS.claimedInk} <InkDrop />
+        </>
+      ),
+      ctaLabel: 'Open Rewards',
+      onAction: onOpenRewards,
+    },
+    boughtPack: {
+      id: 'boughtPack',
+      title: 'Buy an Explorer Pack',
+      description: 'Head to Packs and buy an Explorer Pack (150 INK) for your first 5 badges.',
+      rewardBadge: (
+        <>
+          +{TUTORIAL_REWARDS.boughtPack} <InkDrop />
+        </>
+      ),
+      ctaLabel: 'Go to Packs',
+      onAction: onGoToPacks,
+    },
+    openedPack: {
+      id: 'openedPack',
+      title: 'Unseal Your Pack',
+      description: 'Switch to Open Packs and rip open your pack to reveal 5 Loot badges.',
+      rewardBadge: (
+        <>
+          +{TUTORIAL_REWARDS.openedPack} <InkDrop /> + Forge Kit
+        </>
+      ),
+      ctaLabel: 'Open Packs',
+      onAction: onGoToGacha,
+    },
+    forgedBadge: {
+      id: 'forgedBadge',
+      title: 'Forge a Higher Tier',
+      description:
+        starterProjectLabel && hasForgeCandidate
+          ? `Starter Kit added (2× T5 ${starterProjectLabel} + Wildcard) — tap Autofill to craft a T4.`
+          : hasForgeCandidate
+            ? 'Combine 3 same-tier badges in The Forge (try Autofill) to craft a rarer tier.'
+            : 'Combine 3 same-tier badges in The Forge — grab another pack if you need a matching trio.',
+      rewardBadge: (
+        <>
+          +{TUTORIAL_REWARDS.forgedBadge} <InkDrop />
+        </>
+      ),
+      ctaLabel: hasForgeCandidate || inkBalance < 150 ? 'Go to Forge' : 'Go to Packs',
+      onAction: hasForgeCandidate || inkBalance < 150 ? onGoToForge : onGoToPacks,
+    },
+    inscribedBadge: {
+      id: 'inscribedBadge',
+      title: 'Inscribe in Your Showcase',
+      description:
+        'Tap an empty Showcase slot and pick your new T4 badge for daily passive INK (+synergies).',
+      rewardBadge: (
+        <>
+          +{TUTORIAL_REWARDS.inscribedBadge} <InkDrop />
+        </>
+      ),
+      ctaLabel: 'Go to Showcase',
+      onAction: onGoToShowcase,
+    },
+  };
+
+  const currentStep = stepById[TUTORIAL_STEP_ORDER[activeIndex]];
+
+  return (
+    <aside
+      aria-label="Playtester Tutorial"
+      className={`w-full px-3 py-2 sm:px-4 sm:py-2.5 border-bronze-bright/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4 shrink-0 ${SURFACE_THEMES.panelCompact}`}
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span className="font-mono text-[11px] font-bold tabular-nums tracking-normal px-2 py-0.5 rounded-md border border-bronze-bright/35 bg-bronze-bright/12 text-bronze-bright shrink-0">
+          {activeIndex + 1}/5
+        </span>
+
+        <div className="hidden md:flex items-center gap-1 shrink-0" aria-hidden="true">
+          {TUTORIAL_STEP_ORDER.map((key, idx) => {
+            const isCompleted = progress[key];
+            const isActive = idx === activeIndex;
+            return (
+              <span
+                key={key}
+                className={`h-1.5 w-3.5 rounded-full transition-colors ${
+                  isCompleted
+                    ? 'bg-emerald-400'
+                    : isActive
+                      ? 'bg-bronze-bright'
+                      : 'bg-obsidian-800 border border-bronze-bright/20'
+                }`}
+              />
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <span className={`text-xs sm:text-[13px] shrink-0 ${TYPOGRAPHY_THEMES.cardTitle}`}>
+              {currentStep.title}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/35 bg-emerald-950/50 text-emerald-300 font-mono text-[10px] sm:text-[11px] font-bold tabular-nums tracking-normal shrink-0 whitespace-nowrap">
+              {currentStep.rewardBadge}
+            </span>
+          </div>
+          <span className="text-[11px] sm:text-xs text-neutral-300 tracking-normal leading-snug">
+            {currentStep.description}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0 justify-end">
+        <Button
+          type="button"
+          size="sm"
+          onClick={currentStep.onAction}
+          className={`h-8 px-3 rounded-lg text-xs font-semibold tracking-normal cursor-pointer active:scale-95 transition-all ${CONTROL_THEMES.ctaGlossyEmerald}`}
+        >
+          {currentStep.ctaLabel}
+        </Button>
+
+        <button
+          type="button"
+          onClick={dismissTutorial}
+          className="h-8 px-2.5 rounded-lg text-[11px] font-medium tracking-normal text-neutral-400 hover:text-ivory hover:bg-obsidian-800/70 transition-colors cursor-pointer"
+        >
+          Skip
+        </button>
+      </div>
+    </aside>
+  );
+}

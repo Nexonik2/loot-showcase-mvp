@@ -44,3 +44,5 @@ dist-ssr
 # Non-MVP related folders
 indexer/
 monte-carlo/
+contracts/target/
+contracts/.snfoundry_cache/

@@ -1,9 +1,9 @@
-// Run inside: frontend/
 // src/components/dashboard/WorkbenchHelpBanner.tsx
 
 import React, { useState } from 'react';
 import { HelpCircle, X } from 'lucide-react';
 import { useShowcaseStore, type HelpTipId } from '@/store/useShowcaseStore';
+import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 interface WorkbenchHelpBannerProps {
   tipId: HelpTipId;
@@ -17,10 +17,11 @@ export default function WorkbenchHelpBanner({
   bullets,
 }: WorkbenchHelpBannerProps) {
   const isDismissed = useShowcaseStore((state) => Boolean(state.dismissedTips?.[tipId]));
+  const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
   const dismissTip = useShowcaseStore((state) => state.dismissTip);
   const [isManuallyOpen, setIsManuallyOpen] = useState<boolean>(false);
 
-  const isExpanded = !isDismissed || isManuallyOpen;
+  const isExpanded = (!isDismissed && tutorialDismissed) || isManuallyOpen;
 
   const handleClose = () => {
     if (!isDismissed) {
@@ -36,9 +37,9 @@ export default function WorkbenchHelpBanner({
           type="button"
           onClick={() => setIsManuallyOpen(true)}
           aria-label={`Open ${title}`}
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-amber-500/50 bg-amber-950/50 text-xs font-mono font-bold text-amber-300 hover:bg-amber-900/60 hover:border-amber-400 hover:text-amber-100 shadow-sm transition-all active:scale-95 cursor-pointer"
+          className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold tracking-normal border-bronze-bright/35 text-bronze-bright hover:border-bronze-bright/60 hover:text-ivory shadow-sm transition-all active:scale-95 cursor-pointer ${CONTROL_THEMES.chipIdle}`}
         >
-          <HelpCircle size={15} className="text-amber-400 shrink-0" />
+          <HelpCircle size={15} className="text-bronze-bright shrink-0" />
           <span>Guide</span>
         </button>
       </div>
@@ -46,10 +47,12 @@ export default function WorkbenchHelpBanner({
   }
 
   return (
-    <div className="w-full max-w-xl mx-auto rounded-xl border border-amber-500/40 bg-neutral-900/95 p-3 sm:p-3.5 shadow-md flex flex-col gap-2 animate-in fade-in duration-150 shrink-0">
+    <div
+      className={`w-full max-w-xl mx-auto p-3 sm:p-3.5 border-bronze-bright/30 flex flex-col gap-2 animate-in fade-in duration-150 shrink-0 ${SURFACE_THEMES.panelCompact}`}
+    >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400 font-mono uppercase tracking-wider">
-          <HelpCircle size={15} className="shrink-0" />
+        <div className={`flex items-center gap-1.5 text-xs sm:text-sm text-bronze-bright ${TYPOGRAPHY_THEMES.cardTitle}`}>
+          <HelpCircle size={15} className="text-bronze-bright shrink-0" />
           <span>{title}</span>
         </div>
 
@@ -57,7 +60,7 @@ export default function WorkbenchHelpBanner({
           type="button"
           onClick={handleClose}
           aria-label="Close guide"
-          className="w-7 h-7 rounded-full border border-red-900/60 bg-red-950/40 text-red-300 hover:border-red-600 hover:bg-red-900/60 hover:text-white flex items-center justify-center transition-all active:scale-95 cursor-pointer shrink-0"
+          className={`${CONTROL_THEMES.dismissBtn} w-7 h-7 sm:w-7 sm:h-7 active:scale-95`}
         >
           <X size={14} />
         </button>
@@ -66,7 +69,7 @@ export default function WorkbenchHelpBanner({
       <ul className="flex flex-col gap-1.5 text-[11px] sm:text-xs text-neutral-300 leading-relaxed pl-1">
         {bullets.map((item, idx) => (
           <li key={idx} className="flex items-start gap-2">
-            <span className="text-amber-400 font-bold leading-tight mt-0.5">•</span>
+            <span className="text-bronze-bright font-bold leading-tight mt-0.5">•</span>
             <span>{item}</span>
           </li>
         ))}

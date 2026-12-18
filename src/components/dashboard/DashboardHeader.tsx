@@ -1,10 +1,10 @@
-// Run inside: frontend/
 // src/components/dashboard/DashboardHeader.tsx
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Sparkles, Gift, Droplet, Radio, Clock, Flame } from 'lucide-react';
+import { Gift, Droplet, Radio, Clock, Flame } from 'lucide-react';
+import { BrandRelicIcon } from '@/components/ui/ReliquaryIcons';
 import { Button } from '@/components/ui/button';
-import { TIER_THEMES } from '@/lib/theme';
+import { TIER_THEMES, SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 import { useFeedStore } from '@/store/useFeedStore';
 import { useShowcaseStore } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
@@ -14,6 +14,7 @@ interface DashboardHeaderProps {
   currentDay: number;
   inkBalance: number;
   onOpenRewards?: () => void;
+  highlightRewards?: boolean;
 }
 
 const EPOCH_HOURS = 2; // 1 in-game day = 2 real-world hours
@@ -23,6 +24,7 @@ export default function DashboardHeader({
   currentDay,
   inkBalance,
   onOpenRewards,
+  highlightRewards = false,
 }: DashboardHeaderProps) {
   const events = useFeedStore((state) => state.events);
   const advanceDay = useShowcaseStore((state) => state.advanceDay);
@@ -102,44 +104,46 @@ export default function DashboardHeader({
       `}</style>
 
       {/* Sticky 1-Row Global Status Bar */}
-      <nav className="sticky top-2 z-40 flex items-center justify-between bg-neutral-900/95 backdrop-blur-md px-3 py-2 sm:px-5 sm:py-3 lg:px-6 lg:py-3.5 rounded-xl border border-neutral-800 shadow-lg gap-2 sm:gap-3">
+      <nav
+        className={`sticky top-2 z-40 flex items-center justify-between ${SURFACE_THEMES.hudBar} px-2.5 py-1.5 sm:px-5 sm:py-2.5 lg:px-6 lg:py-3 gap-2 sm:gap-3`}
+      >
         {/* 1. Left Zone: Branding */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
-          <Sparkles className="text-emerald-400 w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-          <h1 className="text-xs xs:text-sm sm:text-lg lg:text-xl font-bold tracking-wider text-white whitespace-nowrap">
-            LOOT SHOWCASE
+          <BrandRelicIcon size={18} className="text-bronze-bright w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+          <h1 className={`${TYPOGRAPHY_THEMES.brandTitle} text-sm sm:text-lg lg:text-xl whitespace-nowrap`}>
+            Loot Showcase
           </h1>
         </div>
 
         {/* 2. Center Zone: Dedicated Day & Countdown Pill (Visible on both Mobile & Desktop) */}
         <div className="flex items-center justify-center shrink-0">
           <div
-            className={`h-8 sm:h-9 lg:h-11 px-2.5 sm:px-3.5 lg:px-4 rounded-xl border flex items-center gap-2 sm:gap-3 shadow-inner ${
+            className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3.5 lg:px-4 flex items-center gap-2 sm:gap-3 ${
               isFinalStretch
-                ? 'border-red-900/60 bg-red-950/30 text-red-200'
-                : 'border-neutral-800 bg-neutral-950/90 text-neutral-300'
+                ? 'rounded-xl border border-red-900/60 bg-red-950/35 text-red-200 shadow-inner'
+                : `${SURFACE_THEMES.pillRecessed} text-neutral-300`
             }`}
           >
-            <div className="flex items-center gap-1 text-[11px] sm:text-xs lg:text-sm font-mono">
+            <div className={`flex items-center gap-1 text-[11px] sm:text-xs lg:text-sm ${TYPOGRAPHY_THEMES.numericValue}`}>
               {isFinalStretch && (
                 <Flame size={13} className="text-red-500 animate-pulse shrink-0" />
               )}
-              <span className="whitespace-nowrap text-neutral-400">
+              <span className="whitespace-nowrap text-neutral-400 font-medium">
                 Day{' '}
-                <strong className="text-white font-extrabold">
+                <strong className="text-ivory font-extrabold">
                   {currentDay}/{TOTAL_SEASON_DAYS}
                 </strong>
               </span>
             </div>
 
-            <span className="h-3.5 w-px bg-neutral-800 shrink-0" />
+            <span className="h-3.5 w-px bg-bronze-bright/20 shrink-0" />
 
-            <div className="flex items-center gap-1 sm:gap-1.5 font-mono text-amber-400 whitespace-nowrap tabular-nums">
+            <div className={`flex items-center gap-1 sm:gap-1.5 text-amber-400 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
               <Clock size={13} className="shrink-0" />
-              <span className="hidden md:inline text-xs text-neutral-400 font-normal">
+              <span className="hidden md:inline font-sans text-xs text-neutral-400 font-normal tracking-normal">
                 Next:
               </span>
-              <span className="text-xs sm:text-sm lg:text-base font-extrabold tracking-wide">
+              <span className="text-xs sm:text-sm lg:text-base font-extrabold">
                 {epochTimeRemaining || '--:--:--'}
               </span>
             </div>
@@ -150,9 +154,9 @@ export default function DashboardHeader({
         <div className="flex items-center justify-end gap-2 lg:gap-3 shrink-0">
           <div
             title="Available Currency"
-            className="h-8 sm:h-9 lg:h-11 px-2.5 sm:px-3.5 lg:px-4 rounded-xl bg-neutral-950/90 border border-neutral-800/90 shadow-inner flex items-center gap-1.5 select-none shrink-0"
+            className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3.5 lg:px-4 ${SURFACE_THEMES.pillRecessed} flex items-center gap-1.5 select-none shrink-0`}
           >
-            <span className="font-mono font-extrabold text-emerald-400 text-xs sm:text-sm lg:text-base tabular-nums whitespace-nowrap">
+            <span className={`${TYPOGRAPHY_THEMES.numericValue} font-extrabold text-emerald-400 text-xs sm:text-sm lg:text-base whitespace-nowrap`}>
               {inkBalance.toLocaleString()}
             </span>
             <Droplet
@@ -164,7 +168,7 @@ export default function DashboardHeader({
           {/* Desktop-Only Rewards Button (On mobile, Rewards lives in the 5th bottom dock tab) */}
           <div className="hidden lg:inline-flex relative shrink-0">
             {hasUnclaimed && (
-              <span className="absolute -top-1.5 -right-1.5 z-20 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-neutral-950 font-mono text-[10px] font-extrabold flex items-center justify-center shadow-md leading-none pointer-events-none">
+              <span className={`absolute -top-1.5 -right-1.5 z-20 pointer-events-none ${CONTROL_THEMES.alertPill}`}>
                 {totalUnclaimedRewards}
               </span>
             )}
@@ -172,24 +176,46 @@ export default function DashboardHeader({
             <Button
               variant="outline"
               onClick={onOpenRewards}
-              className={`h-11 px-5 rounded-xl transition-all active:scale-95 cursor-pointer flex items-center gap-2 ${
+              className={`h-10 px-5 rounded-xl transition-all active:scale-95 cursor-pointer flex items-center gap-2 ${
                 hasUnclaimed
-                  ? 'border-purple-500/80 bg-purple-950/55 hover:bg-purple-900/65 text-white shadow-[0_0_18px_rgba(168,85,247,0.35)] animate-[pulse_3s_ease-in-out_infinite]'
-                  : 'border-purple-900/60 bg-purple-950/30 hover:bg-purple-900/40 text-purple-200 hover:text-white shadow-sm'
-              }`}
+                  ? CONTROL_THEMES.ctaGlossyPurple
+                  : 'ui-keep-dark relative overflow-hidden border-bronze-bright/25 bg-gradient-to-b from-purple-950/75 via-neutral-900/95 to-neutral-950/95 hover:border-bronze-bright/45 hover:from-purple-900/80 hover:to-neutral-900 text-purple-100 hover:text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+              } ${highlightRewards ? CONTROL_THEMES.tutorialHighlight : ''}`}
             >
-              <Gift size={15} className="text-purple-300 shrink-0" />
-              <span className="font-bold text-sm tracking-wide">Rewards</span>
+              {/* Top Specular Glass Lip */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/15 to-transparent"
+              />
+
+              {/* Periodic Glossy Sheen Sweep When Rewards Are Unclaimed */}
+              {hasUnclaimed && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 overflow-hidden"
+                >
+                  <span
+                    className="animate-btn-gloss-loop block w-1/2 h-[150%] -top-[25%] relative"
+                    style={{
+                      background:
+                        'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.34) 50%, transparent 100%)',
+                    }}
+                  />
+                </span>
+              )}
+
+              <Gift size={15} className="relative z-10 text-purple-200 shrink-0" />
+              <span className="relative z-10 font-semibold text-sm tracking-normal">Rewards</span>
             </Button>
           </div>
         </div>
       </nav>
 
-      {/* Infinite Auto-Scrolling Public Feed */}
-      <div className="w-full bg-neutral-900/60 border border-neutral-800 rounded-lg px-2.5 py-1.5 flex items-center overflow-hidden shadow-inner">
-        <div className="flex items-center gap-1.5 text-neutral-400 text-xs font-mono font-bold uppercase tracking-wider mr-3 pl-1 pr-3 -my-1.5 py-1.5 shrink-0 border-r border-neutral-800 z-10 bg-neutral-900">
-          <Radio size={13} className="text-emerald-400 animate-pulse" />
-          <span>News Feed</span>
+      {/* Infinite Auto-Scrolling Public Chronicle */}
+      <div className={`${SURFACE_THEMES.well} w-full px-2 py-1 sm:px-2.5 sm:py-1.5 flex items-center overflow-hidden`}>
+        <div className="flex items-center gap-1.5 text-neutral-400 font-sans text-[10px] sm:text-[11px] font-semibold tracking-normal mr-3 pl-1 pr-3 -my-1.5 py-1.5 shrink-0 border-r border-bronze-bright/15 z-10 bg-obsidian-950/95">
+          <Radio size={12} className="text-emerald-400 animate-pulse" />
+          <span>Chronicle</span>
         </div>
 
         <div className="overflow-hidden w-full relative">

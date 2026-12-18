@@ -1,11 +1,10 @@
-// Run inside: frontend/
 // src/components/forge/ForgeCrucibleNode.tsx
 
 import React, { useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Badge, BadgeShape } from '@/store/useShowcaseStore';
 import type { RecipeValidationResult } from '@/lib/forgeHeuristics';
-import { getTierTheme } from '@/lib/theme';
+import { getTierTheme, SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 import BadgeCard from '@/components/BadgeCard';
 import InkDrop from '@/components/ui/InkDrop';
 import {
@@ -15,8 +14,8 @@ import {
   Hexagon,
   Star,
   AlertCircle,
-  Sparkles,
   Anvil,
+  Check,
   X,
 } from 'lucide-react';
 
@@ -78,17 +77,17 @@ export default function ForgeCrucibleNode({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.97 }}
             transition={{ duration: 0.2 }}
-            className="relative p-3 sm:p-3.5 rounded-xl border border-emerald-500/60 bg-neutral-900/95 shadow-[0_0_20px_rgba(16,185,129,0.2)] flex flex-col gap-2.5"
+            className={`relative p-3 sm:p-3.5 border-emerald-500/55 shadow-[0_0_24px_rgba(16,185,129,0.2)] flex flex-col gap-2.5 ${SURFACE_THEMES.panelCompact}`}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <Sparkles size={15} className="text-emerald-400 shrink-0" />
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-300 truncate">
+                <Check size={15} className="text-emerald-400 shrink-0" />
+                <span className={`${TYPOGRAPHY_THEMES.cardTitle} text-xs sm:text-sm text-emerald-300 truncate`}>
                   Forging Complete ({mintedResults.length}{' '}
                   {mintedResults.length === 1 ? 'Badge' : 'Badges'})
                 </span>
                 {inkSaved > 0 && (
-                  <span className="px-2 py-0.5 rounded-full border border-emerald-700/60 bg-emerald-950/60 text-emerald-300 text-[10px] font-mono font-bold whitespace-nowrap shrink-0">
+                  <span className={`px-2 py-0.5 rounded-full border border-emerald-700/60 bg-emerald-950/60 text-emerald-300 text-[10px] whitespace-nowrap shrink-0 ${TYPOGRAPHY_THEMES.numericValue}`}>
                     Saved {Math.round(inkSaved).toLocaleString()} <InkDrop />
                   </span>
                 )}
@@ -99,7 +98,7 @@ export default function ForgeCrucibleNode({
                   type="button"
                   aria-label="Dismiss forged outcome"
                   onClick={onClearResults}
-                  className="w-7 h-7 rounded-full border border-red-900/60 bg-red-950/40 text-red-300 hover:border-red-600 hover:bg-red-900/60 hover:text-white flex items-center justify-center shrink-0 aspect-square transition-all active:scale-95 cursor-pointer"
+                  className={`${CONTROL_THEMES.dismissBtn} w-7 h-7 sm:w-7 sm:h-7 active:scale-95`}
                 >
                   <X size={13} />
                 </button>
@@ -118,7 +117,7 @@ export default function ForgeCrucibleNode({
                     shape={badge.shape}
                   />
                   {count > 1 && (
-                    <span className="absolute -top-2 -right-1.5 z-20 px-1.5 py-0.5 rounded-full bg-neutral-900/95 border border-neutral-700 text-neutral-200 text-[10px] font-mono font-bold leading-none shadow-md">
+                    <span className={`absolute -top-2 -right-1.5 z-20 shadow-md ${CONTROL_THEMES.stackPill}`}>
                       x{count}
                     </span>
                   )}
@@ -133,18 +132,18 @@ export default function ForgeCrucibleNode({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.98 }}
             transition={{ duration: 0.2 }}
-            className={`relative p-3.5 rounded-xl border bg-neutral-900/90 shadow-md ${targetTheme.border}`}
+            className={`relative p-3.5 ${SURFACE_THEMES.panelCompact} ${targetTheme.border}`}
           >
             {/* Target Tier Header */}
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-neutral-950 border border-neutral-800 flex items-center justify-center shrink-0">
-                <Sparkles size={15} className={targetTheme.text} />
+              <div className={`w-8 h-8 flex items-center justify-center shrink-0 ${SURFACE_THEMES.well}`}>
+                <Anvil size={15} className={targetTheme.text} />
               </div>
               <div>
-                <span className="text-[10px] font-mono uppercase text-neutral-400 block leading-tight">
+                <span className={`${TYPOGRAPHY_THEMES.microLabel} block leading-tight`}>
                   Projected Output
                 </span>
-                <span className={`text-xs font-bold uppercase tracking-wider ${targetTheme.text}`}>
+                <span className={`${TYPOGRAPHY_THEMES.cardTitle} text-sm ${targetTheme.text}`}>
                   {targetTheme.label}
                 </span>
               </div>
@@ -152,16 +151,16 @@ export default function ForgeCrucibleNode({
 
             {/* Project & Shape Outcome Odds */}
             {(validation.projectOdds || validation.shapeOdds) && (
-              <div className="mt-2.5 pt-2.5 border-t border-neutral-800/70 flex flex-col gap-1.5 text-[11px]">
+              <div className="mt-2.5 pt-2.5 border-t border-bronze-bright/12 flex flex-col gap-1.5 text-[11px]">
                 {validation.projectOdds && validation.projectOdds.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="w-16 shrink-0 font-mono text-[10px] uppercase tracking-wider text-neutral-500">
+                    <span className="w-16 shrink-0 font-sans text-[11px] font-medium text-neutral-400">
                       Project:
                     </span>
                     {validation.projectOdds.map((p) => (
                       <span
                         key={p.project}
-                        className="px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-950/90 text-neutral-200 font-mono font-semibold capitalize"
+                        className={`px-2 py-0.5 rounded-md border border-bronze-bright/14 bg-obsidian-950/90 text-ivory font-semibold capitalize ${TYPOGRAPHY_THEMES.numericValue}`}
                       >
                         {p.project} <strong>{p.percentage}%</strong>
                       </span>
@@ -171,13 +170,13 @@ export default function ForgeCrucibleNode({
 
                 {validation.shapeOdds && validation.shapeOdds.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="w-16 shrink-0 font-mono text-[10px] uppercase tracking-wider text-neutral-500">
-                      Shape Odds:
+                    <span className="w-16 shrink-0 font-sans text-[11px] font-medium text-neutral-400">
+                      Shape:
                     </span>
                     {validation.shapeOdds.map((s) => (
                       <span
                         key={s.shape}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-neutral-800 bg-neutral-950/90 text-neutral-200 font-mono font-semibold capitalize"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-bronze-bright/14 bg-obsidian-950/90 text-ivory font-semibold capitalize ${TYPOGRAPHY_THEMES.numericValue}`}
                       >
                         {renderShapeMiniIcon(s.shape)}
                         <span>{s.shape}</span>
@@ -190,11 +189,11 @@ export default function ForgeCrucibleNode({
             )}
 
             {/* Single-Line Craft Cost Positioned Below Outcome Data */}
-            <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-neutral-800/80 text-xs">
-              <span className="text-[10px] font-mono uppercase text-neutral-400">
+            <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-bronze-bright/12 text-xs">
+              <span className={TYPOGRAPHY_THEMES.microLabel}>
                 Craft Cost (per badge)
               </span>
-              <span className="font-mono font-bold text-neutral-200 whitespace-nowrap">
+              <span className={`${TYPOGRAPHY_THEMES.numericValue} text-ivory whitespace-nowrap`}>
                 {Math.round(validation.cost || 0).toLocaleString()} <InkDrop />
               </span>
             </div>
@@ -221,10 +220,10 @@ export default function ForgeCrucibleNode({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="p-3 rounded-xl border border-dashed border-neutral-800/80 bg-neutral-950/40 text-neutral-500 text-xs flex items-center justify-center gap-2.5"
+            className={`p-3 text-neutral-400 text-xs flex items-center justify-center gap-2.5 ${SURFACE_THEMES.well}`}
           >
-            <Anvil size={14} className="text-neutral-600 shrink-0" />
-            <span className="text-[11px] font-mono">
+            <Anvil size={14} className="text-bronze-bright/70 shrink-0" />
+            <span className="text-[11px] font-sans tracking-normal">
               {slottedCount === 0
                 ? 'Select 3 identical-tier badges from inventory to align recipe'
                 : `Place ${3 - slottedCount} more matching-tier badge${

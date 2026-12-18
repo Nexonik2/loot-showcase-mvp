@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/store/useShowcaseStore.ts
 
 import { create } from "zustand";
@@ -10,6 +9,54 @@ import { calculateShowcaseTotalYield } from "@/lib/inscriptionYield";
 export type PackType = 'explorer' | 'adventurer' | 'degen';
 export type BadgeShape = 'circle' | 'square' | 'triangle' | 'hexagon' | 'wildcard';
 export type HelpTipId = 'showcase' | 'forge' | 'gacha';
+export type GachaDelayCurve = 'linear' | 'increasing' | 'decreasing';
+export type GachaOpeningMode = 'auto' | 'step';
+export type GachaFxPreview = 'natural' | 'epic' | 'wildcard';
+export type UiThemeId = 'obsidian' | 'historic' | 'neon' | 'classic' | 'parchment';
+
+export interface TutorialProgress {
+  claimedInk: boolean;
+  boughtPack: boolean;
+  openedPack: boolean;
+  inscribedBadge: boolean;
+  forgedBadge: boolean;
+}
+
+export const DEFAULT_TUTORIAL_PROGRESS: TutorialProgress = {
+  claimedInk: false,
+  boughtPack: false,
+  openedPack: false,
+  inscribedBadge: false,
+  forgedBadge: false,
+};
+
+export type TutorialStepId = keyof TutorialProgress;
+
+export const TUTORIAL_STEP_ORDER: ReadonlyArray<TutorialStepId> = [
+  'claimedInk',
+  'boughtPack',
+  'openedPack',
+  'forgedBadge',
+  'inscribedBadge',
+];
+
+export const TUTORIAL_REWARDS = {
+  claimedInk: 25,
+  boughtPack: 25,
+  openedPack: 25,
+  forgedBadge: 50,
+  inscribedBadge: 25,
+  completion: 250,
+} as const;
+
+export function getActiveTutorialStep(
+  tutorialDismissed: boolean,
+  tutorialProgress?: Partial<TutorialProgress>
+): TutorialStepId | null {
+  if (tutorialDismissed) return null;
+  const progress = { ...DEFAULT_TUTORIAL_PROGRESS, ...tutorialProgress };
+  return TUTORIAL_STEP_ORDER.find((key) => !progress[key]) ?? null;
+}
 
 export interface Badge {
   id: string;
@@ -27,7 +74,24 @@ export const FORGE_SETTINGS = {
   COST_MULTIPLIER: 1.1,
 } as const;
 
-export const LOOT_PROJECTS = ['loot', 'realms', 'banners', 'rings', 'survivor', 'dope wars', 'codex', 'm3taloot'] as const;
+export const LOOT_PROJECTS = [
+  'realms',
+  'treasure',
+  'dope wars',
+  'adventure gold',
+  'bibliotheca',
+  'genesis project',
+  'the crypt',
+  'loot dungeon',
+  'banners',
+  'loot survivor',
+  'loot characters',
+  'explorers',
+  'm3taloot',
+  'ability score',
+  'loot alliance',
+  'lootwatcher',
+] as const;
 export const STANDARD_SHAPES: BadgeShape[] = ['circle', 'square', 'triangle', 'hexagon'];
 
 export const getForgeCost = (sourceTier: number) => {
@@ -131,6 +195,15 @@ export interface ShowcaseState {
   dismissTip: (tipId: HelpTipId) => void;
   resetHelpTips: () => void;
 
+  // Playtester Tutorial Strip
+  tutorialDismissed: boolean;
+  tutorialProgress: TutorialProgress;
+  tutorialStarterProject: string | null;
+  tutorialCompletionClaimed: boolean;
+  dismissTutorial: () => void;
+  resetTutorial: () => void;
+  claimTutorialCompletion: () => number;
+
   // Staged Inscription Pipeline
   stagedSlotId: number | null;
   stagedBadgeId: string | null;
@@ -138,6 +211,18 @@ export interface ShowcaseState {
   setStagedBadgeId: (badgeId: string | null) => void;
   confirmInscription: () => boolean;
   cancelInscription: () => void;
+
+  // Transient Gacha Unsealing Pacing (DevPanel settings)
+  gachaDelayCurve: GachaDelayCurve;
+  gachaOpeningMode: GachaOpeningMode;
+  gachaFxPreview: GachaFxPreview;
+  setGachaDelayCurve: (curve: GachaDelayCurve) => void;
+  setGachaOpeningMode: (mode: GachaOpeningMode) => void;
+  setGachaFxPreview: (mode: GachaFxPreview) => void;
+
+  // Persisted UI Skin / Theme (DevPanel Settings)
+  uiTheme: UiThemeId;
+  setUiTheme: (theme: UiThemeId) => void;
 
   addInk: (amount: number) => void;
   claimDailyFaucet: () => number;
@@ -177,6 +262,10 @@ export const useShowcaseStore = create<ShowcaseState>()(
       badges: {},
       unseenBadgeIds: [],
       dismissedTips: { showcase: false, forge: false, gacha: false },
+      tutorialDismissed: false,
+      tutorialProgress: { ...DEFAULT_TUTORIAL_PROGRESS },
+      tutorialStarterProject: null,
+      tutorialCompletionClaimed: false,
       gachaOdds: {
         explorer: { ...PACK_CONFIGS.explorer.odds },
         adventurer: { ...PACK_CONFIGS.adventurer.odds },
@@ -193,9 +282,46 @@ export const useShowcaseStore = create<ShowcaseState>()(
           dismissedTips: { showcase: false, forge: false, gacha: false },
         }),
 
+      dismissTutorial: () => set({ tutorialDismissed: true }),
+
+      resetTutorial: () =>
+        set({
+          tutorialDismissed: false,
+          tutorialProgress: { ...DEFAULT_TUTORIAL_PROGRESS },
+          tutorialStarterProject: null,
+          tutorialCompletionClaimed: false,
+        }),
+
+      claimTutorialCompletion: () => {
+        const state = get();
+        if (state.tutorialDismissed || state.tutorialCompletionClaimed) return 0;
+
+        const progress = { ...DEFAULT_TUTORIAL_PROGRESS, ...state.tutorialProgress };
+        if (!TUTORIAL_STEP_ORDER.every((k) => progress[k])) return 0;
+
+        set({
+          inkBalance: state.inkBalance + TUTORIAL_REWARDS.completion,
+          tutorialCompletionClaimed: true,
+          tutorialDismissed: true,
+        });
+
+        return TUTORIAL_REWARDS.completion;
+      },
+
       // Transient Staging UI State
       stagedSlotId: null,
       stagedBadgeId: null,
+
+      gachaDelayCurve: 'increasing',
+      gachaOpeningMode: 'auto',
+      gachaFxPreview: 'natural',
+
+      uiTheme: 'obsidian',
+      setUiTheme: (uiTheme) => set({ uiTheme }),
+
+      setGachaDelayCurve: (curve) => set({ gachaDelayCurve: curve }),
+      setGachaOpeningMode: (mode) => set({ gachaOpeningMode: mode }),
+      setGachaFxPreview: (mode) => set({ gachaFxPreview: mode }),
 
       setStagedSlotId: (slotId) => {
         set((state) => ({ stagedSlotId: state.stagedSlotId === slotId ? null : slotId }));
@@ -250,10 +376,18 @@ export const useShowcaseStore = create<ShowcaseState>()(
         const { claimableYield: inscriptionYield } = calculateShowcaseTotalYield(state.slots);
         const totalClaimed = faucetBaseClaim + inscriptionYield;
 
+        const prevProgress = { ...DEFAULT_TUTORIAL_PROGRESS, ...state.tutorialProgress };
+        const stepBonus =
+          !state.tutorialDismissed && !prevProgress.claimedInk ? TUTORIAL_REWARDS.claimedInk : 0;
+
         set({
-          inkBalance: state.inkBalance + totalClaimed,
+          inkBalance: state.inkBalance + totalClaimed + stepBonus,
           currentStreak: nextStreak,
           isDailyFaucetClaimed: true,
+          tutorialProgress: {
+            ...prevProgress,
+            claimedInk: true,
+          },
         });
 
         useQuestStore.getState().reportActionProgress('claim_ink', 1);
@@ -270,28 +404,46 @@ export const useShowcaseStore = create<ShowcaseState>()(
         const updatedPacks = { ...state.unopenedPacks };
         const updatedTokens = { ...state.wildcardTokens };
         const updatedTraits = { ...state.traits };
+        const updatedBadges = { ...state.badges };
+        let mintedWildcard: Badge | null = null;
         let newMultiplierBonus = state.claimMultiplierBonus;
         let inkReward = 0;
+
+        const mintCalendarWildcard = (tier: 2 | 3 | 4) => {
+          updatedTokens[tier] = (updatedTokens[tier] || 0) + 1;
+          const badge: Badge = {
+            id: `badge-calendar-day${day}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            projectId: 'wildcard',
+            shape: 'wildcard',
+            tier,
+          };
+          updatedBadges[badge.id] = badge;
+          mintedWildcard = badge;
+        };
 
         if ([3, 9, 15, 21, 27].includes(day)) {
           newMultiplierBonus += 0.05;
         } else if (day === 6 || day === 24) {
           updatedPacks.adventurer = (updatedPacks.adventurer || 0) + 1;
         } else if (day === 12) {
-          updatedTokens[4] = (updatedTokens[4] || 0) + 1;
+          mintCalendarWildcard(4);
         } else if (day === 18 || day === 39) {
           updatedPacks.explorer = (updatedPacks.explorer || 0) + 2;
         } else if (day === 30) {
-          updatedTokens[3] = (updatedTokens[3] || 0) + 1;
+          mintCalendarWildcard(3);
         } else if (day === 33) {
           updatedPacks.degen = (updatedPacks.degen || 0) + 1;
         } else if (day === 36) {
-          updatedTokens[2] = (updatedTokens[2] || 0) + 1;
+          mintCalendarWildcard(2);
         } else if (day === 40) {
           updatedTraits.shiny = true;
         } else {
           inkReward = 150;
         }
+
+        const prevProgress = { ...DEFAULT_TUTORIAL_PROGRESS, ...state.tutorialProgress };
+        const stepBonus =
+          !state.tutorialDismissed && !prevProgress.claimedInk ? TUTORIAL_REWARDS.claimedInk : 0;
 
         set({
           claimedCalendarDays: updatedClaimed,
@@ -299,10 +451,19 @@ export const useShowcaseStore = create<ShowcaseState>()(
           unopenedPacks: updatedPacks,
           wildcardTokens: updatedTokens,
           traits: updatedTraits,
-          inkBalance: state.inkBalance + inkReward,
+          badges: updatedBadges,
+          inkBalance: state.inkBalance + inkReward + stepBonus,
+          tutorialProgress: {
+            ...prevProgress,
+            claimedInk: true,
+          },
         });
 
-        useQuestStore.getState().reportActionProgress('claim_ink', 1);
+        const questStore = useQuestStore.getState();
+        questStore.reportActionProgress('claim_ink', 1);
+        if (mintedWildcard) {
+          questStore.reportBadgeAcquired(mintedWildcard);
+        }
         return true;
       },
 
@@ -315,11 +476,19 @@ export const useShowcaseStore = create<ShowcaseState>()(
         set((state) => {
           if (state.inkBalance < totalCost) return state;
           success = true;
+          const prevProgress = { ...DEFAULT_TUTORIAL_PROGRESS, ...state.tutorialProgress };
+          const stepBonus =
+            !state.tutorialDismissed && !prevProgress.boughtPack ? TUTORIAL_REWARDS.boughtPack : 0;
+
           return {
-            inkBalance: state.inkBalance - totalCost,
+            inkBalance: state.inkBalance - totalCost + stepBonus,
             unopenedPacks: {
               ...state.unopenedPacks,
               [packType]: (state.unopenedPacks[packType] || 0) + count,
+            },
+            tutorialProgress: {
+              ...prevProgress,
+              boughtPack: true,
             },
           };
         });
@@ -366,13 +535,48 @@ export const useShowcaseStore = create<ShowcaseState>()(
           }
 
           pulledBadges = newPulls;
-          const newPullIds = newPulls.map((b) => b.id);
+
+          const prevProgress = { ...DEFAULT_TUTORIAL_PROGRESS, ...state.tutorialProgress };
+          const shouldGrantStarter = !state.tutorialDismissed && !prevProgress.openedPack;
+          const stepBonus = shouldGrantStarter ? TUTORIAL_REWARDS.openedPack : 0;
+          let nextStarterProject = state.tutorialStarterProject;
+
+          if (shouldGrantStarter) {
+            const now = Date.now();
+            const starterProject =
+              LOOT_PROJECTS[Math.floor(Math.random() * LOOT_PROJECTS.length)];
+            nextStarterProject = starterProject;
+
+            for (let i = 0; i < 2; i++) {
+              const id = `badge-tutorial-${now}-${i}-${Math.random().toString(36).slice(2, 8)}`;
+              updatedBadges[id] = {
+                id,
+                projectId: starterProject,
+                shape: rollShape(),
+                tier: 5,
+              };
+            }
+
+            const wildcardId = `badge-tutorial-${now}-wc-${Math.random().toString(36).slice(2, 8)}`;
+            updatedBadges[wildcardId] = {
+              id: wildcardId,
+              projectId: 'wildcard',
+              shape: 'wildcard',
+              tier: 5,
+            };
+          }
 
           return {
             badges: updatedBadges,
+            inkBalance: state.inkBalance + stepBonus,
+            tutorialStarterProject: nextStarterProject,
             unopenedPacks: {
               ...state.unopenedPacks,
               [packType]: owned - count,
+            },
+            tutorialProgress: {
+              ...prevProgress,
+              openedPack: true,
             },
           };
         });
@@ -430,11 +634,21 @@ export const useShowcaseStore = create<ShowcaseState>()(
           delete updatedBadges[badgeId];
           inscribedBadge = badgeToInscribe;
 
+          const prevProgress = { ...DEFAULT_TUTORIAL_PROGRESS, ...state.tutorialProgress };
+          const stepBonus =
+            !state.tutorialDismissed && !prevProgress.inscribedBadge
+              ? TUTORIAL_REWARDS.inscribedBadge
+              : 0;
+
           return {
             slots: { ...state.slots, [slotId]: badgeToInscribe },
             badges: updatedBadges,
             unseenBadgeIds: state.unseenBadgeIds.filter((id) => id !== badgeId),
-            inkBalance: Math.max(0, state.inkBalance - cost),
+            inkBalance: Math.max(0, state.inkBalance - cost) + stepBonus,
+            tutorialProgress: {
+              ...prevProgress,
+              inscribedBadge: true,
+            },
           };
         });
 
@@ -515,13 +729,19 @@ export const useShowcaseStore = create<ShowcaseState>()(
           updatedBadges[newBadge.id] = newBadge;
           forgedBadge = newBadge;
 
-          const cleanedUnseen = state.unseenBadgeIds.filter(
-            (id) => !badgeIdsToBurn.includes(id)
-          );
+          const prevProgress = { ...DEFAULT_TUTORIAL_PROGRESS, ...state.tutorialProgress };
+          const stepBonus =
+            !state.tutorialDismissed && !prevProgress.forgedBadge
+              ? TUTORIAL_REWARDS.forgedBadge
+              : 0;
 
           return {
             badges: updatedBadges,
-            inkBalance: Math.max(0, state.inkBalance - cost),
+            inkBalance: Math.max(0, state.inkBalance - cost) + stepBonus,
+            tutorialProgress: {
+              ...prevProgress,
+              forgedBadge: true,
+            },
           };
         });
 
@@ -562,12 +782,12 @@ export const useShowcaseStore = create<ShowcaseState>()(
             { projectId: 'banners', shape: 'triangle', tier: 5 },
             { projectId: 'banners', shape: 'triangle', tier: 5 },
 
-            { projectId: 'rings', shape: 'square', tier: 4 },
-            { projectId: 'rings', shape: 'square', tier: 4 },
-            { projectId: 'rings', shape: 'circle', tier: 4 },
+            { projectId: 'treasure', shape: 'square', tier: 4 },
+            { projectId: 'treasure', shape: 'square', tier: 4 },
+            { projectId: 'treasure', shape: 'circle', tier: 4 },
 
-            { projectId: 'codex', shape: 'triangle', tier: 4 },
-            { projectId: 'codex', shape: 'triangle', tier: 4 },
+            { projectId: 'bibliotheca', shape: 'triangle', tier: 4 },
+            { projectId: 'bibliotheca', shape: 'triangle', tier: 4 },
             { projectId: 'wildcard', shape: 'wildcard', tier: 4 },
           ];
 
@@ -624,10 +844,13 @@ export const useShowcaseStore = create<ShowcaseState>()(
         slots: state.slots,
         badges: state.badges,
         dismissedTips: state.dismissedTips,
+        tutorialDismissed: state.tutorialDismissed,
+        tutorialProgress: state.tutorialProgress,
+        tutorialStarterProject: state.tutorialStarterProject,
+        tutorialCompletionClaimed: state.tutorialCompletionClaimed,
+        uiTheme: state.uiTheme,
+        gachaOpeningMode: state.gachaOpeningMode,
       }),
     }
   )
 );
-
-export const useArchiverStore = useShowcaseStore;
-export type ArchiverState = ShowcaseState;

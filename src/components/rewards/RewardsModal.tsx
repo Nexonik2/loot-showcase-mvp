@@ -1,9 +1,9 @@
-// Run inside: frontend/
 // src/components/rewards/RewardsModal.tsx
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Calendar, CheckCircle2, Sparkles, Droplet } from 'lucide-react';
+import { X, Calendar, CheckCircle2 } from 'lucide-react';
+import InkDrop from '@/components/ui/InkDrop';
 import { Button } from '@/components/ui/button';
 import DailyRewardsTab from './DailyRewardsTab';
 import SeasonalRewardsTab from './SeasonalRewardsTab';
@@ -12,6 +12,7 @@ import { useShowcaseStore, type PackType } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
 import { calculateShowcaseTotalYield } from '@/lib/inscriptionYield';
+import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 interface RewardsModalProps {
   isOpen: boolean;
@@ -169,14 +170,13 @@ export default function RewardsModal({
         <Button
           type="button"
           onClick={handleClaimAllBounties}
-          className="w-full h-9 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+          className={`w-full h-9 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer ${CONTROL_THEMES.ctaGlossyEmerald}`}
         >
-          <Sparkles size={14} className="shrink-0" />
           <span>Claim All ({unclaimedBountiesCount})</span>
           <span className="opacity-60">•</span>
-          <span className="inline-flex items-center gap-1 font-mono">
+          <span className={`inline-flex items-center gap-1 ${TYPOGRAPHY_THEMES.numericValue}`}>
             +{claimableBountiesInk.toLocaleString()}
-            <Droplet size={12} className="text-white fill-white/30 shrink-0" />
+            <InkDrop className="text-white fill-white/30" />
           </span>
         </Button>
       );
@@ -187,9 +187,8 @@ export default function RewardsModal({
         <Button
           type="button"
           onClick={(e) => handleClaimAllCalendar(unclaimedCalendarDays, e)}
-          className="w-full h-9 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+          className={`w-full h-9 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer ${CONTROL_THEMES.ctaGlossyEmerald}`}
         >
-          <Sparkles size={14} className="shrink-0" />
           <span>
             Claim All Unlocked ({unclaimedCalendarCount}{' '}
             {unclaimedCalendarCount === 1 ? 'Day' : 'Days'})
@@ -202,15 +201,15 @@ export default function RewardsModal({
   };
 
   const renderSegmentedSwitcher = () => (
-    <div className="grid grid-cols-2 bg-neutral-950 p-1 rounded-xl border border-neutral-800 text-xs gap-1">
+    <div className={`grid grid-cols-2 text-xs ${CONTROL_THEMES.tabRail}`}>
       <Button
         variant="ghost"
         size="sm"
         onClick={() => setActiveTab('daily')}
-        className={`h-9 font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer px-2 min-w-0 ${
+        className={`h-9 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer px-2 min-w-0 ${
           activeTab === 'daily'
-            ? 'bg-neutral-800 text-white shadow-sm border border-neutral-700/60'
-            : 'text-neutral-400 hover:text-neutral-200'
+            ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+            : CONTROL_THEMES.tabInactive
         }`}
       >
         <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
@@ -218,7 +217,7 @@ export default function RewardsModal({
           <span className="hidden sm:inline">Active </span>Bounties
         </span>
         {unclaimedBountiesCount > 0 && (
-          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-neutral-950 font-mono text-[10px] font-extrabold flex items-center justify-center shrink-0 ml-0.5 leading-none">
+          <span className={`${CONTROL_THEMES.alertPill} shrink-0 ml-0.5`}>
             {unclaimedBountiesCount}
           </span>
         )}
@@ -228,10 +227,10 @@ export default function RewardsModal({
         variant="ghost"
         size="sm"
         onClick={() => setActiveTab('seasonal')}
-        className={`h-9 font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer px-2 min-w-0 ${
+        className={`h-9 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer px-2 min-w-0 ${
           activeTab === 'seasonal'
-            ? 'bg-neutral-800 text-white shadow-sm border border-neutral-700/60'
-            : 'text-neutral-400 hover:text-neutral-200'
+            ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+            : CONTROL_THEMES.tabInactive
         }`}
       >
         <Calendar size={14} className="text-purple-400 shrink-0" />
@@ -240,7 +239,7 @@ export default function RewardsModal({
           <span className="hidden sm:inline"> (Day {Math.min(40, currentDay)}/40)</span>
         </span>
         {unclaimedCalendarCount > 0 && (
-          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-neutral-950 font-mono text-[10px] font-extrabold flex items-center justify-center shrink-0 ml-0.5 leading-none">
+          <span className={`${CONTROL_THEMES.alertPill} shrink-0 ml-0.5`}>
             {unclaimedCalendarCount}
           </span>
         )}
@@ -286,7 +285,7 @@ export default function RewardsModal({
           </div>
 
           {/* Flush Bottom Footer: Claim All Bar + Sub-View Switcher (Zero black gap below) */}
-          <div className="shrink-0 p-2.5 bg-neutral-950 border-t border-neutral-800 flex flex-col gap-2">
+          <div className="shrink-0 p-2.5 bg-obsidian-950/95 border-t border-bronze-bright/15 flex flex-col gap-2">
             {pinnedClaimAll}
             {renderSegmentedSwitcher()}
           </div>
@@ -304,7 +303,7 @@ export default function RewardsModal({
 
       <AnimatePresence>
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#050507]/82 backdrop-blur-md animate-in fade-in duration-200"
           onClick={onClose}
         >
           <motion.div
@@ -313,18 +312,18 @@ export default function RewardsModal({
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-3xl h-[92vh] bg-neutral-900 border border-neutral-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+            className={`relative w-full max-w-3xl h-[92vh] flex flex-col overflow-hidden ${SURFACE_THEMES.modalShell}`}
           >
             {/* Header with Standardized Circular Crimson Close Button */}
-            <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-neutral-800 bg-neutral-900/90 shrink-0">
-              <h2 className="text-sm sm:text-base font-bold text-white tracking-wide truncate pr-2">
-                REWARDS & PROGRESSION
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-bronze-bright/15 bg-obsidian-950/60 shrink-0">
+              <h2 className={`${TYPOGRAPHY_THEMES.sectionTitle} text-base sm:text-lg truncate pr-2`}>
+                Rewards &amp; Progression
               </h2>
 
               <button
                 type="button"
                 onClick={onClose}
-                className="w-8 h-8 rounded-full border border-red-900/60 bg-red-950/40 text-red-300 hover:border-red-600 hover:bg-red-900/60 hover:text-white flex items-center justify-center shrink-0 aspect-square transition-all cursor-pointer"
+                className={CONTROL_THEMES.dismissBtn}
                 aria-label="Close modal"
               >
                 <X size={15} />
@@ -332,7 +331,7 @@ export default function RewardsModal({
             </div>
 
             {/* Top Segmented Switcher + Pinned Claim All Bar on Desktop */}
-            <div className="px-3 sm:px-6 pt-3 pb-2 flex flex-col gap-2 shrink-0 border-b border-neutral-800/60">
+            <div className="px-3 sm:px-6 pt-3 pb-2 flex flex-col gap-2 shrink-0 border-b border-bronze-bright/12">
               {renderSegmentedSwitcher()}
               {pinnedClaimAll}
             </div>

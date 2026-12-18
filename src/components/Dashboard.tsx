@@ -1,11 +1,17 @@
-// Run inside: frontend/
 // src/components/Dashboard.tsx
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { useShowcaseStore, type PackType, type Badge } from '@/store/useShowcaseStore';
+import {
+  useShowcaseStore,
+  getActiveTutorialStep,
+  type PackType,
+  type Badge,
+} from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
+import { findCleanInventoryCandidate } from '@/lib/forgeHeuristics';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
 import DashboardHeader from './dashboard/DashboardHeader';
+import TutorialStrip from './dashboard/TutorialStrip';
 import BadgesInventory from './dashboard/BadgesInventory';
 import PacksInventory from './dashboard/PacksInventory';
 import ShowcaseView from './dashboard/ShowcaseView';
@@ -15,6 +21,14 @@ import MobileBottomNav, { type MobileTab } from './dashboard/MobileBottomNav';
 import { Button } from '@/components/ui/button';
 import QuestProgressToast from '@/components/rewards/QuestProgressToast';
 import RewardsModal from './rewards/RewardsModal';
+import {
+  SURFACE_THEMES,
+  CONTROL_THEMES,
+  getWorkbenchMood,
+  type WorkbenchMood,
+} from '@/lib/theme';
+import { Crown, Flame, Shield } from 'lucide-react';
+import { SealedPackIcon, OpenPackIcon } from '@/components/ui/ReliquaryIcons';
 
 export type StackedBadgeItem = Badge & {
   count: number;
@@ -32,6 +46,8 @@ export default function Dashboard() {
   const cancelInscription = useShowcaseStore((state) => state.cancelInscription);
   const isDailyFaucetClaimed = useShowcaseStore((state) => state.isDailyFaucetClaimed);
   const claimedCalendarDays = useShowcaseStore((state) => state.claimedCalendarDays);
+  const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
+  const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
 
   const dailyQuests = useQuestStore((state) => state.dailyQuests);
   const weeklyQuests = useQuestStore((state) => state.weeklyQuests);
@@ -78,6 +94,36 @@ export default function Dashboard() {
 
   const totalBadges = Object.keys(badges).length;
   const totalPacks = Object.values(unopenedPacks).reduce((sum, count) => sum + count, 0);
+
+  const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
+  const hasForgeCandidate = useMemo(
+    () => findCleanInventoryCandidate(badges) !== null,
+    [badges]
+  );
+
+  const tutorialHighlightMobileTab = useMemo<MobileTab | null>(() => {
+    if (!activeTutorialStep) return null;
+    switch (activeTutorialStep) {
+      case 'claimedInk':
+        return mobileTab !== 'rewards' ? 'rewards' : null;
+      case 'boughtPack':
+        return mobileTab !== 'packs' ? 'packs' : null;
+      case 'openedPack':
+        return mobileTab !== 'gacha' ? 'gacha' : null;
+      case 'inscribedBadge':
+        return mobileTab !== 'showcase' ? 'showcase' : null;
+      case 'forgedBadge': {
+        const targetTab: MobileTab = hasForgeCandidate
+          ? 'forge'
+          : inkBalance >= 150
+            ? 'packs'
+            : 'forge';
+        return mobileTab !== targetTab ? targetTab : null;
+      }
+      default:
+        return null;
+    }
+  }, [activeTutorialStep, mobileTab, hasForgeCandidate, inkBalance]);
 
   // Total unclaimed rewards for MobileBottomNav badge
   const totalUnclaimedRewards = useMemo(() => {
@@ -152,6 +198,47 @@ export default function Dashboard() {
     setSelectedGachaPack(packType);
     setActiveTab('gacha');
     setMobileTab('gacha');
+  };
+
+  const handleTutorialOpenRewards = () => {
+    if (isMobile) {
+      handleSelectMobileTab('rewards');
+    } else {
+      setIsRewardsOpen(true);
+    }
+  };
+
+  const handleTutorialGoToPacks = () => {
+    if (isMobile) {
+      handleSelectMobileTab('packs');
+    } else {
+      clearAllSelections();
+      setInventoryView('packs');
+    }
+  };
+
+  const handleTutorialGoToGacha = () => {
+    if (isMobile) {
+      handleSelectMobileTab('gacha');
+    } else {
+      handleDesktopTabChange('gacha');
+    }
+  };
+
+  const handleTutorialGoToShowcase = () => {
+    if (isMobile) {
+      handleSelectMobileTab('showcase');
+    } else {
+      handleDesktopTabChange('showcase');
+    }
+  };
+
+  const handleTutorialGoToForge = () => {
+    if (isMobile) {
+      handleSelectMobileTab('forge');
+    } else {
+      handleDesktopTabChange('forge');
+    }
   };
 
   const handleRemoveFromSlot = (slotIndex: number) => {
@@ -241,20 +328,48 @@ export default function Dashboard() {
     mobileTab === 'gacha' ||
     mobileTab === 'rewards';
 
+  const activeMood: WorkbenchMood = isMobile ? mobileTab : activeTab;
+  const moodTokens = getWorkbenchMood(activeMood);
+
   return (
-    <div className="min-h-screen bg-black text-neutral-50 flex flex-col items-center">
+    <div
+      className={`relative min-h-screen overflow-x-clip ${SURFACE_THEMES.backdrop} flex flex-col items-center`}
+    >
+      {/* Workbench Ambient Radial Stage Glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-500"
+        style={{ background: moodTokens.ambientGlow }}
+      />
+
       <QuestProgressToast />
 
-      <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-3 lg:py-5 pb-24 lg:pb-6 flex flex-col gap-3 sm:gap-3.5">
+      <div className="relative z-10 w-full max-w-screen-2xl mx-auto px-3 sm:px-6 lg:px-8 py-2 lg:py-4 pb-24 lg:pb-6 flex flex-col gap-2.5 sm:gap-3.5">
         {/* Sticky Navigation Header & Public Feed */}
         <DashboardHeader
           currentDay={currentDay}
           inkBalance={inkBalance}
           onOpenRewards={() => setIsRewardsOpen(true)}
+          highlightRewards={activeTutorialStep === 'claimedInk' && !isRewardsOpen}
+        />
+
+        {/* Reactive 5-Step Playtester Tutorial Strip */}
+        <TutorialStrip
+          onOpenRewards={handleTutorialOpenRewards}
+          onGoToPacks={handleTutorialGoToPacks}
+          onGoToGacha={handleTutorialGoToGacha}
+          onGoToShowcase={handleTutorialGoToShowcase}
+          onGoToForge={handleTutorialGoToForge}
         />
 
         {/* 2. Main Workspace: Viewport-clamped on desktop so Left Inventory & Right Action Hub stay locked in height */}
-        <div className="w-full flex flex-col lg:grid lg:grid-cols-12 gap-6 lg:gap-8 relative items-stretch lg:h-[calc(100vh-145px)] lg:min-h-[640px] lg:max-h-[960px] my-auto">
+        <div
+          className={`w-full flex flex-col lg:grid lg:grid-cols-12 gap-6 lg:gap-8 relative items-stretch lg:max-h-[960px] my-auto ${
+            tutorialDismissed
+              ? 'lg:h-[calc(100vh-145px)] lg:min-h-[640px]'
+              : 'lg:h-[calc(100vh-212px)] lg:min-h-[580px]'
+          }`}
+        >
           {/* Action Hub Column */}
           <section
             id="action-hub-section"
@@ -263,47 +378,64 @@ export default function Dashboard() {
             }`}
           >
             {/* Desktop Switcher: Hidden on mobile */}
-            <div className="hidden lg:grid grid-cols-3 bg-neutral-900 p-1 rounded-lg border border-neutral-800 text-xs gap-1 w-full shrink-0">
+            <div className={`hidden lg:grid grid-cols-3 text-xs w-full shrink-0 ${CONTROL_THEMES.tabRail}`}>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => handleDesktopTabChange('showcase')}
-                className={`h-8 font-semibold transition-all ${
+                className={`h-8 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === 'showcase'
-                    ? 'bg-neutral-800 text-white shadow-sm border border-neutral-700/60 hover:bg-neutral-800 hover:text-white cursor-default'
-                    : 'text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/50 border border-transparent hover:border-neutral-700/60'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
+                } ${
+                  activeTutorialStep === 'inscribedBadge' && activeTab !== 'showcase'
+                    ? CONTROL_THEMES.tutorialHighlight
+                    : ''
                 }`}
               >
-                The Showcase
+                <Crown size={13} className={activeTab === 'showcase' ? 'text-emerald-400' : 'text-neutral-400'} />
+                <span>The Showcase</span>
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => handleDesktopTabChange('forge')}
-                className={`h-8 font-semibold transition-all ${
+                className={`h-8 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === 'forge'
-                    ? 'bg-neutral-800 text-white shadow-sm border border-neutral-700/60 hover:bg-neutral-800 hover:text-white cursor-default'
-                    : 'text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/50 border border-transparent hover:border-neutral-700/60'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
+                } ${
+                  activeTutorialStep === 'forgedBadge' && hasForgeCandidate && activeTab !== 'forge'
+                    ? CONTROL_THEMES.tutorialHighlight
+                    : ''
                 }`}
               >
-                The Forge
+                <Flame size={13} className={activeTab === 'forge' ? 'text-amber-400' : 'text-neutral-400'} />
+                <span>The Forge</span>
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => handleDesktopTabChange('gacha')}
-                className={`h-8 font-semibold transition-all ${
+                className={`h-8 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === 'gacha'
-                    ? 'bg-neutral-800 text-white shadow-sm border border-neutral-700/60 hover:bg-neutral-800 hover:text-white cursor-default'
-                    : 'text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/50 border border-transparent hover:border-neutral-700/60'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
+                } ${
+                  activeTutorialStep === 'openedPack' && activeTab !== 'gacha'
+                    ? CONTROL_THEMES.tutorialHighlight
+                    : ''
                 }`}
               >
-                Open Packs
+                <OpenPackIcon size={14} className={activeTab === 'gacha' ? 'text-purple-400' : 'text-neutral-400'} />
+                <span>Open Packs</span>
               </Button>
             </div>
 
             {/* Action Hub Card */}
-            <div className="w-full border border-neutral-800 rounded-xl bg-neutral-950/70 shadow-lg min-h-0 h-auto lg:flex-1 lg:h-full flex flex-col justify-center overflow-hidden">
+            <div
+              className={`w-full ${SURFACE_THEMES.panel} relative min-h-0 h-auto lg:flex-1 lg:h-full flex flex-col justify-center overflow-hidden`}
+            >
               {isMobile && mobileTab === 'rewards' ? (
                 <RewardsModal
                   isOpen={true}
@@ -342,30 +474,38 @@ export default function Dashboard() {
             }`}
           >
             {/* Desktop Switcher: Hidden on mobile */}
-            <div className="hidden lg:grid grid-cols-2 bg-neutral-900 p-1 rounded-lg border border-neutral-800 text-xs gap-1 w-full shrink-0">
+            <div className={`hidden lg:grid grid-cols-2 text-xs w-full shrink-0 ${CONTROL_THEMES.tabRail}`}>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => setInventoryView('badges')}
-                className={`h-8 font-semibold transition-all ${
+                className={`h-8 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   inventoryView === 'badges'
-                    ? 'bg-neutral-800 text-white shadow-sm border border-neutral-700/60 hover:bg-neutral-800 hover:text-white cursor-default'
-                    : 'text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/50 border border-transparent hover:border-neutral-700/60'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
                 }`}
               >
-                Badges ({totalBadges})
+                <Shield size={13} className={inventoryView === 'badges' ? 'text-bronze-bright' : 'text-neutral-400'} />
+                <span>Badges ({totalBadges})</span>
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => setInventoryView('packs')}
-                className={`h-8 font-semibold transition-all ${
+                className={`h-8 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   inventoryView === 'packs'
-                    ? 'bg-neutral-800 text-white shadow-sm border border-neutral-700/60 hover:bg-neutral-800 hover:text-white cursor-default'
-                    : 'text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800/50 border border-transparent hover:border-neutral-700/60'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
+                } ${
+                  ((activeTutorialStep === 'boughtPack' ||
+                    (activeTutorialStep === 'forgedBadge' && !hasForgeCandidate && inkBalance >= 150)) &&
+                    inventoryView !== 'packs')
+                    ? CONTROL_THEMES.tutorialHighlight
+                    : ''
                 }`}
               >
-                Packs ({totalPacks})
+                <SealedPackIcon size={14} className={inventoryView === 'packs' ? 'text-blue-400' : 'text-neutral-400'} />
+                <span>Packs ({totalPacks})</span>
               </Button>
             </div>
 
@@ -408,6 +548,7 @@ export default function Dashboard() {
         onSelectTab={handleSelectMobileTab}
         packCount={totalPacks}
         unclaimedRewardsCount={totalUnclaimedRewards}
+        tutorialHighlightTab={tutorialHighlightMobileTab}
       />
     </div>
   );

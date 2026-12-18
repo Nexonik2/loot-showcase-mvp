@@ -28,7 +28,7 @@ const SEED_EVENTS: FeedEvent[] = [
     id: 'seed-2',
     actor: '@WhaleTears',
     actionText: 'forged a',
-    highlightText: 'Tier 1 Genesis Triangle',
+    highlightText: 'Tier 1 Genesis Project Triangle',
     tier: 1,
   },
   {
@@ -42,7 +42,7 @@ const SEED_EVENTS: FeedEvent[] = [
     id: 'seed-4',
     actor: '@LootSmith',
     actionText: 'unsealed a',
-    highlightText: 'Tier 3 Hyperloot Circle',
+    highlightText: 'Tier 3 Treasure Circle',
     tier: 3,
   },
 ];

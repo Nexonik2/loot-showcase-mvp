@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/lib/inscriptionYield.ts
 
 import type { Badge } from '@/store/useShowcaseStore';

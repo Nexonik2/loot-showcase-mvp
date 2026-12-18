@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/lib/calendarData.ts
 
 import type { CalendarRewardConfig } from '@/components/rewards/types';

@@ -1,9 +1,8 @@
-// Run inside: frontend/
 // src/components/Forge.tsx
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { useShowcaseStore, type Badge } from '@/store/useShowcaseStore';
+import { useShowcaseStore, getActiveTutorialStep, type Badge } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
 import {
   ForgeAltarSlots,
@@ -44,6 +43,10 @@ export default function Forge({
   const inkBalance = useShowcaseStore((state) => state.inkBalance);
   const badges = useShowcaseStore((state) => state.badges);
   const forgeBadges = useShowcaseStore((state) => state.forgeBadges);
+  const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
+  const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
+  const isForgeTutorialStep =
+    getActiveTutorialStep(tutorialDismissed, tutorialProgress) === 'forgedBadge';
 
   const pauseQuestToasts = useQuestStore((state) => state.pauseQuestToasts);
   const resumeQuestToasts = useQuestStore((state) => state.resumeQuestToasts);
@@ -192,7 +195,7 @@ export default function Forge({
     <motion.div
       animate={isShaking ? { x: [-5, 5, -4, 4, -2, 2, 0] } : { x: 0 }}
       transition={{ duration: 0.35, ease: 'easeInOut' }}
-      className="w-full max-w-xl mx-auto flex flex-col items-center justify-start lg:justify-center min-h-0 h-auto lg:h-full lg:flex-1 p-3 sm:p-5 gap-2.5 sm:gap-3.5 overflow-y-auto custom-scrollbar"
+      className="w-full max-w-xl mx-auto flex flex-col items-center justify-start min-h-0 h-auto lg:h-full lg:flex-1 p-3.5 sm:p-5 gap-3 sm:gap-3.5 overflow-y-auto custom-scrollbar"
     >
       {/* Contextual Onboarding Banner / Subtle Guide Toggle */}
       <WorkbenchHelpBanner
@@ -201,55 +204,67 @@ export default function Forge({
         bullets={FORGE_HELP_BULLETS}
       />
 
-      {/* Upper Workbench: Altar Trio + Conduits + Crucible Node */}
-      <div className="w-full flex flex-col items-center gap-2.5 sm:gap-3">
-        <ForgeAltarSlots
-          slots={[
-            slottedBadges[0] || null,
-            slottedBadges[1] || null,
-            slottedBadges[2] || null,
-          ]}
-          onRemoveBadge={onRemoveFromSlot}
-          isValidRecipe={validation.valid}
-          activeTier={activeTier}
-          strikeStep={strikeStep}
-        />
+      {/* Centered Focal Workbench Stage */}
+      <div className="w-full lg:flex-1 flex flex-col items-center justify-center gap-3 sm:gap-3.5">
+        {/* Upper Workbench: Altar Trio + Conduits + Crucible Node */}
+        <div className="w-full flex flex-col items-center gap-2.5 sm:gap-3">
+          <ForgeAltarSlots
+            slots={[
+              slottedBadges[0] || null,
+              slottedBadges[1] || null,
+              slottedBadges[2] || null,
+            ]}
+            onRemoveBadge={onRemoveFromSlot}
+            isValidRecipe={validation.valid}
+            activeTier={activeTier}
+            strikeStep={strikeStep}
+          />
 
-        <ForgeCrucibleNode
-          validation={validation}
-          slottedCount={slottedBadges.length}
-          mintedResults={mintedResults}
-          inkSaved={inkSavedAmount}
-          onClearResults={handleClearResults}
-        />
-      </div>
+          <ForgeCrucibleNode
+            validation={validation}
+            slottedCount={slottedBadges.length}
+            mintedResults={mintedResults}
+            inkSaved={inkSavedAmount}
+            onClearResults={handleClearResults}
+          />
+        </div>
 
-      {/* Lower Controls */}
-      <div className="w-full flex flex-col items-center gap-2.5 sm:gap-3">
-        <ForgeBatchControls
-          batchCount={batchCount}
-          maxBatchCount={maxBatchCount}
-          costPerCraft={costPerCraft}
-          inkBalance={inkBalance}
-          isValidRecipe={validation.valid}
-          slottedCount={slottedBadges.length}
-          onBatchChange={handleBatchChange}
-          onAutoFill={handleAutoFill}
-          onClearForge={onClearSlots}
-          hasAutoFillCandidate={!!autoFillCandidate}
-          disabled={isForging}
-        />
+        {/* Lower Controls */}
+        <div className="w-full flex flex-col items-center gap-2.5 sm:gap-3">
+          <ForgeBatchControls
+            batchCount={batchCount}
+            maxBatchCount={maxBatchCount}
+            costPerCraft={costPerCraft}
+            inkBalance={inkBalance}
+            isValidRecipe={validation.valid}
+            slottedCount={slottedBadges.length}
+            onBatchChange={handleBatchChange}
+            onAutoFill={handleAutoFill}
+            onClearForge={onClearSlots}
+            hasAutoFillCandidate={!!autoFillCandidate}
+            highlightAutoFill={
+              isForgeTutorialStep && !validation.valid && Boolean(autoFillCandidate) && !isForging
+            }
+            disabled={isForging}
+          />
 
-        <ForgeAnvilTrigger
-          isValid={validation.valid}
-          isForging={isForging}
-          canAfford={inkBalance >= costPerCraft * batchCount}
-          totalCost={costPerCraft * batchCount}
-          batchCount={batchCount}
-          slottedCount={slottedBadges.length}
-          strikeStep={strikeStep}
-          onStrike={handleStrikeForge}
-        />
+          <ForgeAnvilTrigger
+            isValid={validation.valid}
+            isForging={isForging}
+            canAfford={inkBalance >= costPerCraft * batchCount}
+            totalCost={costPerCraft * batchCount}
+            batchCount={batchCount}
+            slottedCount={slottedBadges.length}
+            strikeStep={strikeStep}
+            highlightForge={
+              isForgeTutorialStep &&
+              validation.valid &&
+              inkBalance >= costPerCraft * batchCount &&
+              !isForging
+            }
+            onStrike={handleStrikeForge}
+          />
+        </div>
       </div>
     </motion.div>
   );

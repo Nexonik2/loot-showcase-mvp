@@ -1,4 +1,3 @@
-// Run inside: frontend/
 // src/components/Gacha.tsx
 
 import React, { useState, useEffect } from 'react';
@@ -32,6 +31,8 @@ export default function GachaShrine({
   const inkBalance = useShowcaseStore((state) => state.inkBalance);
   const unopenedPacks = useShowcaseStore((state) => state.unopenedPacks);
   const buyPacks = useShowcaseStore((state) => state.buyPacks);
+  const delayCurve = useShowcaseStore((state) => state.gachaDelayCurve);
+  const openingMode = useShowcaseStore((state) => state.gachaOpeningMode);
 
   const [internalPackType, setInternalPackType] = useState<PackType>('explorer');
   const activePackType = controlledPackType ?? internalPackType;
@@ -52,6 +53,19 @@ export default function GachaShrine({
 
   const ownedCount = unopenedPacks[activePackType] || 0;
   const currentConfig = PACK_CONFIGS[activePackType];
+
+  const rawBias =
+    activePackType === 'explorer'
+      ? selectedShapeBias
+      : activePackType === 'degen'
+        ? selectedProjectBias
+        : undefined;
+  const activeBiasLabel = rawBias
+    ? rawBias
+        .split(/\s+/)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ')
+    : undefined;
 
   useEffect(() => {
     setBatchCount(1);
@@ -76,13 +90,11 @@ export default function GachaShrine({
   return (
     <div className="w-full flex flex-col gap-2.5 sm:gap-3 p-3.5 sm:p-4 min-h-0 h-auto lg:h-full lg:flex-1 overflow-y-auto custom-scrollbar">
       {/* Contextual Onboarding Banner / Subtle Guide Toggle */}
-      {!isOpeningActive && (
-        <WorkbenchHelpBanner
-          tipId="gacha"
-          title="How Gacha Shrine Works"
-          bullets={GACHA_HELP_BULLETS}
-        />
-      )}
+      <WorkbenchHelpBanner
+        tipId="gacha"
+        title="How Gacha Shrine Works"
+        bullets={GACHA_HELP_BULLETS}
+      />
 
       {/* 1. Pack Tier Selector */}
       <PackTierSelector
@@ -91,39 +103,41 @@ export default function GachaShrine({
         onSelectPack={setActivePackType}
       />
 
-      {/* 2. Opening Stage (Single & Batch Ritual + Reveal) vs Altar Controls */}
-      {isOpeningActive ? (
-        <div className="w-full max-w-xl mx-auto flex-1 min-h-0 flex flex-col justify-center">
-          <PackOpeningStage
-            packType={activePackType}
-            batchCount={batchCount}
-            affiliation={{
-              shape: activePackType === 'explorer' ? selectedShapeBias : undefined,
-              projectId: activePackType === 'degen' ? selectedProjectBias : undefined,
-            }}
-            onClose={() => setIsOpeningActive(false)}
-          />
-        </div>
-      ) : (
-        <div className="w-full max-w-xl mx-auto flex flex-col items-center gap-2.5 sm:gap-3 lg:flex-1 shrink-0">
-          <AffiliationBiasSelector
-            activePackType={activePackType}
-            selectedShapeBias={selectedShapeBias}
-            selectedProjectBias={selectedProjectBias}
-            onSelectShapeBias={setSelectedShapeBias}
-            onSelectProjectBias={setSelectedProjectBias}
-          />
+      {/* 2. Altar Controls (Remains mounted behind Spotlight Theater) */}
+      <div className="w-full max-w-xl mx-auto flex flex-col items-center gap-2.5 sm:gap-3 lg:flex-1 shrink-0">
+        <AffiliationBiasSelector
+          activePackType={activePackType}
+          selectedShapeBias={selectedShapeBias}
+          selectedProjectBias={selectedProjectBias}
+          onSelectShapeBias={setSelectedShapeBias}
+          onSelectProjectBias={setSelectedProjectBias}
+        />
 
-          <UnsealAltar
-            activePackType={activePackType}
-            ownedCount={ownedCount}
-            batchCount={batchCount}
-            inkBalance={inkBalance}
-            onBatchCountChange={setBatchCount}
-            onStartOpening={() => setIsOpeningActive(true)}
-            onQuickBuyAndOpen={handleQuickBuyAndOpen}
-          />
-        </div>
+        <UnsealAltar
+          activePackType={activePackType}
+          ownedCount={ownedCount}
+          batchCount={batchCount}
+          inkBalance={inkBalance}
+          activeBiasLabel={activeBiasLabel}
+          onBatchCountChange={setBatchCount}
+          onStartOpening={() => setIsOpeningActive(true)}
+          onQuickBuyAndOpen={handleQuickBuyAndOpen}
+        />
+      </div>
+
+      {/* 3. Spotlight Theater Overlay (Portaled to document.body) */}
+      {isOpeningActive && (
+        <PackOpeningStage
+          packType={activePackType}
+          batchCount={batchCount}
+          affiliation={{
+            shape: activePackType === 'explorer' ? selectedShapeBias : undefined,
+            projectId: activePackType === 'degen' ? selectedProjectBias : undefined,
+          }}
+          openingMode={openingMode}
+          delayCurve={delayCurve}
+          onClose={() => setIsOpeningActive(false)}
+        />
       )}
     </div>
   );

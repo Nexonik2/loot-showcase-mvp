@@ -4,7 +4,6 @@
 export { default as PackTierSelector } from './PackTierSelector';
 export { default as AffiliationBiasSelector } from './AffiliationBiasSelector';
 export { default as UnsealAltar } from './UnsealAltar';
-export { default as BatchLootSummary } from './BatchLootSummary';
 export { default as PackOpeningStage } from './PackOpeningStage';
 
 // Stage Lifecycle Primitives (Interactive Visuals & Particles)

@@ -1,11 +1,10 @@
-// Run inside: frontend/
 // src/components/dashboard/ShowcaseView.tsx
 
 import React, { useMemo, useState } from 'react';
 import BadgeCard from '@/components/BadgeCard';
 import WorkbenchHelpBanner from './WorkbenchHelpBanner';
 import InkDrop from '@/components/ui/InkDrop';
-import { useShowcaseStore, INSCRIBE_SETTINGS } from '@/store/useShowcaseStore';
+import { useShowcaseStore, INSCRIBE_SETTINGS, getActiveTutorialStep } from '@/store/useShowcaseStore';
 import {
   ADJACENCY_MAP,
   BASE_TIER_YIELDS,
@@ -22,6 +21,7 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 const SHOWCASE_HELP_BULLETS: React.ReactNode[] = [
   <React.Fragment key="daily-yield">
@@ -46,10 +46,10 @@ const getSynergyStroke = (type: SynergyType): string => {
 };
 
 const getSynergyBadgeClass = (multiplier: number): string => {
-  if (multiplier >= 2.0) return 'text-amber-300 border-amber-500/50 bg-amber-950/90';
-  if (multiplier >= 1.5) return 'text-purple-300 border-purple-500/50 bg-purple-950/90';
-  if (multiplier > 1.0) return 'text-emerald-300 border-emerald-500/50 bg-emerald-950/90';
-  return 'text-neutral-400 border-neutral-800 bg-neutral-900/90';
+  if (multiplier >= 2.0) return 'ui-keep-dark text-amber-300 border-amber-500/50 bg-amber-950/90';
+  if (multiplier >= 1.5) return 'ui-keep-dark text-purple-300 border-purple-500/50 bg-purple-950/90';
+  if (multiplier > 1.0) return 'ui-keep-dark text-emerald-300 border-emerald-500/50 bg-emerald-950/90';
+  return 'ui-keep-dark text-neutral-300 border-bronze-bright/25 bg-neutral-950/95';
 };
 
 export default function ShowcaseView() {
@@ -62,8 +62,13 @@ export default function ShowcaseView() {
   const setStagedSlotId = useShowcaseStore((state) => state.setStagedSlotId);
   const confirmInscription = useShowcaseStore((state) => state.confirmInscription);
   const cancelInscription = useShowcaseStore((state) => state.cancelInscription);
+  const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
+  const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
 
   const [isBonusGuideOpen, setIsBonusGuideOpen] = useState(false);
+
+  const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
+  const firstEmptySlotId = [1, 2, 3, 4, 5, 6, 7, 8].find((id) => !slots[id]) ?? null;
 
   const yieldReport = useMemo(() => calculateShowcaseTotalYield(slots), [slots]);
 
@@ -74,13 +79,17 @@ export default function ShowcaseView() {
   const baseYield = stagedBadge ? (BASE_TIER_YIELDS[stagedBadge.tier] ?? 0) : 0;
   const canAfford = inkBalance >= inscribeCost;
   const occupiedBadge = stagedSlotId ? slots[stagedSlotId] : null;
+  const hasValidPreview = Boolean(stagedSlotId && stagedBadge && !isStagedWildcard);
 
-  const simulatedYieldDelta = useMemo(() => {
-    if (!stagedSlotId || !stagedBadge || isStagedWildcard) return null;
+  const previewReport = useMemo(() => {
+    if (!hasValidPreview || !stagedSlotId || !stagedBadge) return null;
     const hypotheticalSlots = { ...slots, [stagedSlotId]: stagedBadge };
-    const simulatedReport = calculateShowcaseTotalYield(hypotheticalSlots);
-    return simulatedReport.totalYield - yieldReport.totalYield;
-  }, [slots, stagedSlotId, stagedBadge, isStagedWildcard, yieldReport]);
+    return calculateShowcaseTotalYield(hypotheticalSlots);
+  }, [hasValidPreview, slots, stagedSlotId, stagedBadge]);
+
+  const simulatedYieldDelta = previewReport
+    ? previewReport.totalYield - yieldReport.totalYield
+    : null;
 
   const stagedSynergies = useMemo(() => {
     if (!stagedSlotId || !stagedBadge || isStagedWildcard) return [];
@@ -120,7 +129,7 @@ export default function ShowcaseView() {
   const isPipelineActive = stagedSlotId !== null || stagedBadgeId !== null;
 
   return (
-    <div className="min-h-0 h-auto lg:min-h-[500px] lg:h-full border border-neutral-800 rounded-lg bg-neutral-950/50 p-3.5 sm:p-5 flex flex-col items-center gap-3.5 sm:gap-4 justify-center overflow-y-auto custom-scrollbar">
+    <div className="min-h-0 h-auto lg:min-h-[500px] lg:h-full p-3.5 sm:p-5 flex flex-col items-center gap-3.5 sm:gap-4 justify-start overflow-y-auto custom-scrollbar">
       {/* 1. Contextual Onboarding Banner / Guide Toggle */}
       <WorkbenchHelpBanner
         tipId="showcase"
@@ -129,35 +138,35 @@ export default function ShowcaseView() {
       />
 
       {/* 2. Daily Bonus Telemetry Card + Collapsible Neighbor Bonus Guide */}
-      <div className="w-full max-w-xl bg-neutral-900/80 border border-neutral-800 rounded-xl shadow-md mx-auto overflow-hidden shrink-0">
+      <div className={`w-full max-w-xl mx-auto overflow-hidden shrink-0 ${SURFACE_THEMES.panelCompact}`}>
         <div className="p-3 sm:p-3.5 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0 shadow-inner">
             <Droplet size={20} className="fill-emerald-400/25" />
           </div>
           <div className="flex-1 min-w-0">
             {/* Top Row: Hero Total */}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="text-xs font-mono font-bold tracking-wider text-neutral-400 uppercase">
+              <span className={`${TYPOGRAPHY_THEMES.cardTitle} text-xs sm:text-sm text-neutral-200`}>
                 Daily Bonus:
               </span>
-              <span className="text-base sm:text-lg font-black font-mono text-emerald-400 whitespace-nowrap">
+              <span className={`text-base sm:text-lg font-extrabold text-emerald-400 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
                 +{yieldReport.totalYield.toFixed(1)} <InkDrop />
               </span>
             </div>
 
             {/* Bottom Row: Itemized Component Split */}
-            <div className="flex items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs font-mono text-neutral-400 mt-0.5 flex-wrap">
-              <span className="whitespace-nowrap">
+            <div className={`flex items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-neutral-400 mt-0.5 flex-wrap ${TYPOGRAPHY_THEMES.numericValue}`}>
+              <span className="whitespace-nowrap font-normal">
                 Base:{' '}
-                <strong className="text-neutral-300 font-semibold">
+                <strong className="text-ivory font-semibold">
                   {yieldReport.baseYieldSum.toFixed(1)}
                 </strong>{' '}
                 <InkDrop className="text-neutral-400 fill-neutral-400/20" />
                 /day
               </span>
-              <span className="text-neutral-600">•</span>
+              <span className="text-bronze-bright/35">•</span>
               <span
-                className={`whitespace-nowrap ${
+                className={`whitespace-nowrap font-normal ${
                   yieldReport.synergyBonusSum > 0 ? 'text-amber-400' : 'text-neutral-400'
                 }`}
               >
@@ -179,14 +188,14 @@ export default function ShowcaseView() {
         </div>
 
         {/* Attached Collapsible Neighbor Bonus Guide */}
-        <div className="border-t border-neutral-800/80 bg-neutral-950/60">
+        <div className="border-t border-bronze-bright/12 bg-obsidian-950/60">
           <button
             type="button"
             onClick={() => setIsBonusGuideOpen((prev) => !prev)}
-            className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900/50 transition-colors cursor-pointer"
+            className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-[11px] font-sans font-medium tracking-normal text-neutral-400 hover:text-ivory hover:bg-obsidian-850/60 transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-2">
-              <HelpCircle size={12} className="text-neutral-500 shrink-0" />
+              <HelpCircle size={12} className="text-bronze-bright/70 shrink-0" />
               <span>Neighbor Bonus Guide</span>
               <span className="inline-flex items-center gap-1 ml-1">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
@@ -198,26 +207,26 @@ export default function ShowcaseView() {
           </button>
 
           {isBonusGuideOpen && (
-            <div className="px-3.5 pb-3 pt-2 border-t border-neutral-800/50 bg-neutral-950/90 text-xs text-neutral-300 flex flex-col gap-2 animate-in fade-in duration-150">
+            <div className="px-3.5 pb-3 pt-2 border-t border-bronze-bright/12 bg-obsidian-950/90 text-xs text-neutral-300 flex flex-col gap-2 animate-in fade-in duration-150">
               <p className="text-[11px] sm:text-xs text-neutral-400 leading-relaxed">
                 Adjacent badges (up, down, left, right) that share traits boost{' '}
-                <strong className="text-neutral-200">both</strong> neighbors&apos; base daily{' '}
+                <strong className="text-ivory">both</strong> neighbors&apos; base daily{' '}
                 <InkDrop /> yield:
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 font-mono text-[11px]">
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-950/30 border border-emerald-800/50 text-emerald-300">
+              <div className={`grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[11px] ${TYPOGRAPHY_THEMES.numericValue}`}>
+                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-950/35 border border-emerald-800/50 text-emerald-300 font-medium">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
                   <span>
                     <strong>Project:</strong> +25%
                   </span>
                 </div>
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-purple-950/30 border border-purple-800/50 text-purple-300">
+                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-purple-950/35 border border-purple-800/50 text-purple-300 font-medium">
                   <span className="w-2.5 h-2.5 rounded-full bg-purple-500 shrink-0" />
                   <span>
                     <strong>Shape:</strong> +25%
                   </span>
                 </div>
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-950/30 border border-amber-800/50 text-amber-300">
+                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-950/35 border border-amber-800/50 text-amber-300 font-medium">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
                   <span>
                     <strong>Dual (Both):</strong> +50%
@@ -229,119 +238,189 @@ export default function ShowcaseView() {
         </div>
       </div>
 
-      {/* 3. 2x4 Inscription Matrix with SVG Conduit Connectors */}
-      <div className="relative w-full max-w-xl mx-auto p-1.5 sm:p-2 shrink-0">
-        <svg
-          className="absolute inset-0 w-full h-full pointer-events-none z-0"
-          preserveAspectRatio="none"
-        >
-          {yieldReport.edges.map((edge) => {
-            const colSrc = (edge.sourceSlot - 1) % 4;
-            const rowSrc = Math.floor((edge.sourceSlot - 1) / 4);
-            const colTgt = (edge.targetSlot - 1) % 4;
-            const rowTgt = Math.floor((edge.targetSlot - 1) / 4);
+      {/* 3 & 4. Centered Focal Stage: 2x4 Inscription Matrix + Confirmation Card */}
+      <div className="w-full max-w-xl mx-auto lg:flex-1 flex flex-col items-center justify-center gap-3.5 sm:gap-4">
+        <div className={`w-full p-2.5 sm:p-3.5 shrink-0 ${SURFACE_THEMES.well}`}>
+        <div className="relative w-full">
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none z-0"
+            preserveAspectRatio="none"
+          >
+            {yieldReport.edges.map((edge, idx) => {
+              const colSrc = (edge.sourceSlot - 1) % 4;
+              const rowSrc = Math.floor((edge.sourceSlot - 1) / 4);
+              const colTgt = (edge.targetSlot - 1) % 4;
+              const rowTgt = Math.floor((edge.targetSlot - 1) / 4);
 
-            const x1 = `${12.5 + colSrc * 25}%`;
-            const y1 = `${25 + rowSrc * 50}%`;
-            const x2 = `${12.5 + colTgt * 25}%`;
-            const y2 = `${25 + rowTgt * 50}%`;
+              const x1 = `${12.5 + colSrc * 25}%`;
+              const y1 = `${25 + rowSrc * 50}%`;
+              const x2 = `${12.5 + colTgt * 25}%`;
+              const y2 = `${25 + rowTgt * 50}%`;
 
-            const strokeColor = getSynergyStroke(edge.type);
-            const isSynergized = edge.type !== 'none';
-
-            return (
-              <line
-                key={edge.edgeKey}
-                x1={x1}
-                y1={y1}
-                x2={x2}
-                y2={y2}
-                stroke={strokeColor}
-                strokeWidth={isSynergized ? 2.5 : 1}
-                strokeDasharray={isSynergized ? 'none' : '4 4'}
-                className="transition-all duration-300"
-              />
-            );
-          })}
-        </svg>
-
-        <div className="relative z-10 grid grid-cols-4 gap-2.5 sm:gap-3 w-full">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((slotId) => {
-            const slotData = yieldReport.breakdown[slotId];
-            const inscribedBadge = slotData.badge;
-            const isTargeted = stagedSlotId === slotId;
-
-            if (inscribedBadge) {
-              const badgeClass = getSynergyBadgeClass(slotData.totalMultiplier);
+              const isIncidentToStaged =
+                previewReport !== null &&
+                (edge.sourceSlot === stagedSlotId || edge.targetSlot === stagedSlotId);
+              const previewEdge = isIncidentToStaged ? previewReport.edges[idx] : null;
+              const displayType = previewEdge ? previewEdge.type : edge.type;
+              const strokeColor = getSynergyStroke(displayType);
+              const isSynergized = displayType !== 'none';
+              const isPreviewLine = isIncidentToStaged && isSynergized;
 
               return (
-                <div
-                  key={slotId}
-                  onClick={() => setStagedSlotId(slotId)}
-                  className={`relative group flex flex-col items-center cursor-pointer rounded-lg bg-neutral-950 transition-all ${
-                    isTargeted
-                      ? 'ring-2 ring-emerald-400 scale-105 shadow-md shadow-emerald-500/20'
-                      : 'hover:scale-102'
-                  }`}
-                >
-                  <span className="absolute top-1 right-1.5 text-[8px] font-mono font-bold text-neutral-500/70 z-20 pointer-events-none">
-                    #{slotId}
-                  </span>
-
-                  <div className="w-full aspect-[3/4]">
-                    <BadgeCard
-                      tier={inscribedBadge.tier}
-                      projectId={inscribedBadge.projectId}
-                      shape={inscribedBadge.shape}
-                    />
-                  </div>
-
-                  <div
-                    className={`absolute -bottom-2 px-1.5 py-0.5 rounded-full border text-[9px] font-mono font-bold shadow-md z-20 flex items-center gap-0.5 ${badgeClass}`}
-                  >
-                    <span>+{slotData.slotYield.toFixed(1)}</span>
-                    {slotData.totalMultiplier > 1.0 && (
-                      <span className="opacity-75 text-[8px]">
-                        ({slotData.totalMultiplier.toFixed(2)}x)
-                      </span>
-                    )}
-                  </div>
-                </div>
+                <line
+                  key={edge.edgeKey}
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke={strokeColor}
+                  strokeWidth={isSynergized ? 2.5 : 1}
+                  strokeDasharray={isPreviewLine ? '6 4' : isSynergized ? 'none' : '4 4'}
+                  opacity={isPreviewLine ? 0.95 : undefined}
+                  className="transition-all duration-300"
+                />
               );
-            }
+            })}
+          </svg>
 
-            return (
-              <button
-                key={slotId}
-                type="button"
-                onClick={() => setStagedSlotId(slotId)}
-                className={`flex flex-col items-center justify-center w-full aspect-[3/4] rounded-lg border transition-all cursor-pointer relative z-10 bg-neutral-950 ${
-                  isTargeted
-                    ? 'border-emerald-400 bg-emerald-950/40 ring-2 ring-emerald-400/80 shadow-md shadow-emerald-500/20'
-                    : 'border-dashed border-neutral-800 hover:border-neutral-700 hover:bg-neutral-900/60'
-                }`}
-              >
-                <div className="flex flex-col items-center gap-0.5 opacity-50 group-hover:opacity-80">
-                  <span
-                    className={`text-[10px] font-mono font-bold uppercase tracking-wider ${
-                      isTargeted ? 'text-emerald-400' : 'text-neutral-500'
+          <div className="relative z-10 grid grid-cols-4 gap-2.5 sm:gap-3 w-full">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((slotId) => {
+              const slotData = yieldReport.breakdown[slotId];
+              const inscribedBadge = slotData.badge;
+              const isTargeted = stagedSlotId === slotId;
+              const isGhostPreview = isTargeted && hasValidPreview && stagedBadge !== null;
+
+              if (inscribedBadge && isGhostPreview) {
+                return (
+                  <div
+                    key={slotId}
+                    onClick={() => setStagedSlotId(slotId)}
+                    className="relative group flex flex-col items-center justify-center w-full aspect-square cursor-pointer transition-all z-10 rounded-xl border-2 border-dashed border-amber-400/85 bg-amber-950/25 shadow-[0_0_16px_rgba(245,158,11,0.22)]"
+                  >
+                    <span className="absolute top-1 right-1.5 text-[8px] font-mono font-bold text-amber-300/80 z-20 pointer-events-none">
+                      #{slotId}
+                    </span>
+
+                    <div className="w-full aspect-square p-1 opacity-60 pointer-events-none">
+                      <BadgeCard
+                        tier={stagedBadge.tier}
+                        projectId={stagedBadge.projectId}
+                        shape={stagedBadge.shape}
+                      />
+                    </div>
+
+                    <span className="ui-keep-dark absolute -bottom-2 px-1.5 py-0.5 rounded-full border border-amber-500/70 bg-amber-950/95 text-amber-300 text-[9px] font-sans font-semibold tracking-normal shadow-md z-20 whitespace-nowrap">
+                      Replace
+                    </span>
+                  </div>
+                );
+              }
+
+              if (inscribedBadge) {
+                const badgeClass = getSynergyBadgeClass(slotData.totalMultiplier);
+
+                return (
+                  <div
+                    key={slotId}
+                    onClick={() => setStagedSlotId(slotId)}
+                    className={`relative group flex flex-col items-center cursor-pointer transition-all ${
+                      isTargeted ? 'scale-105' : 'hover:scale-102'
                     }`}
                   >
-                    #{slotId}
-                  </span>
-                  <span className="text-neutral-600 text-[9px] font-mono">
-                    {isTargeted ? 'Selected' : 'Empty'}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+                    <span className="absolute top-1 right-1.5 text-[8px] font-mono font-bold text-neutral-500/70 z-20 pointer-events-none">
+                      #{slotId}
+                    </span>
+
+                    <div className="w-full aspect-square">
+                      <BadgeCard
+                        tier={inscribedBadge.tier}
+                        projectId={inscribedBadge.projectId}
+                        shape={inscribedBadge.shape}
+                        isSelected={isTargeted}
+                      />
+                    </div>
+
+                    <div
+                      className={`absolute -bottom-2 px-1.5 py-0.5 rounded-full border text-[9px] ${TYPOGRAPHY_THEMES.numericValue} shadow-md z-20 flex items-center gap-0.5 ${badgeClass}`}
+                    >
+                      <span>+{slotData.slotYield.toFixed(1)}</span>
+                      {slotData.totalMultiplier > 1.0 && (
+                        <span className="opacity-75 text-[8px]">
+                          ({slotData.totalMultiplier.toFixed(2)}x)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (isGhostPreview) {
+                return (
+                  <button
+                    key={slotId}
+                    type="button"
+                    onClick={() => setStagedSlotId(slotId)}
+                    className="relative flex flex-col items-center justify-center w-full aspect-square transition-all cursor-pointer z-10 rounded-xl border-2 border-dashed border-emerald-400/85 bg-emerald-950/30 shadow-[0_0_16px_rgba(16,185,129,0.22)]"
+                  >
+                    <span className="absolute top-1 right-1.5 text-[8px] font-mono font-bold text-emerald-300/80 z-20 pointer-events-none">
+                      #{slotId}
+                    </span>
+
+                    <div className="w-full aspect-square p-1 opacity-55 pointer-events-none">
+                      <BadgeCard
+                        tier={stagedBadge.tier}
+                        projectId={stagedBadge.projectId}
+                        shape={stagedBadge.shape}
+                      />
+                    </div>
+
+                    <span className="ui-keep-dark absolute -bottom-2 px-1.5 py-0.5 rounded-full border border-emerald-500/70 bg-emerald-950/95 text-emerald-300 text-[9px] font-sans font-semibold tracking-normal shadow-md z-20 whitespace-nowrap">
+                      Preview
+                    </span>
+                  </button>
+                );
+              }
+
+              const shouldHighlightEmptySlot =
+                activeTutorialStep === 'inscribedBadge' &&
+                !stagedSlotId &&
+                slotId === firstEmptySlotId;
+
+              return (
+                <button
+                  key={slotId}
+                  type="button"
+                  onClick={() => setStagedSlotId(slotId)}
+                  className={`flex flex-col items-center justify-center w-full aspect-square transition-all cursor-pointer relative z-10 ${
+                    isTargeted
+                      ? 'rounded-xl border-2 border-emerald-400 bg-emerald-950/45 shadow-[0_0_16px_rgba(16,185,129,0.25)]'
+                      : SURFACE_THEMES.socketEmpty
+                  } ${shouldHighlightEmptySlot ? CONTROL_THEMES.tutorialHighlight : ''}`}
+                >
+                  <div className="flex flex-col items-center gap-0.5 opacity-65 group-hover:opacity-90">
+                    <span
+                      className={`text-[10px] ${TYPOGRAPHY_THEMES.numericValue} ${
+                        isTargeted ? 'text-emerald-300' : 'text-neutral-400'
+                      }`}
+                    >
+                      #{slotId}
+                    </span>
+                    <span className="text-neutral-500 text-[10px] font-sans font-medium tracking-normal">
+                      {isTargeted ? 'Selected' : 'Empty'}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       {/* 4. Inline Inscription Confirmation Card */}
       {isPipelineActive && (
-        <div className="w-full max-w-xl rounded-xl border border-neutral-700 bg-neutral-900/95 p-3 sm:p-3.5 shadow-lg flex flex-col gap-2.5 animate-in fade-in zoom-in-95 duration-150 mx-auto shrink-0">
+        <div
+          className={`w-full max-w-xl p-3 sm:p-3.5 border-bronze-bright/25 flex flex-col gap-2.5 animate-in fade-in zoom-in-95 duration-150 mx-auto shrink-0 ${SURFACE_THEMES.panelCompact}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span
@@ -355,11 +434,11 @@ export default function ShowcaseView() {
               </span>
 
               {stagedBadge ? (
-                <span className="text-xs sm:text-sm font-semibold capitalize text-neutral-100 break-words">
+                <span className="text-xs sm:text-sm font-semibold capitalize text-ivory break-words">
                   {stagedBadge.projectId} {stagedBadge.shape} (T{stagedBadge.tier})
                 </span>
               ) : (
-                <span className="text-xs font-mono text-neutral-400">
+                <span className="text-xs font-sans text-neutral-400">
                   Tap a badge in inventory
                 </span>
               )}
@@ -367,10 +446,10 @@ export default function ShowcaseView() {
 
             {stagedSlotId && stagedBadge && !isStagedWildcard && simulatedYieldDelta !== null && (
               <span
-                className={`text-xs font-mono font-bold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${
+                className={`text-xs px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue} ${
                   simulatedYieldDelta >= 0
                     ? 'text-emerald-300 bg-emerald-950/50 border-emerald-700/60'
-                    : 'text-neutral-300 bg-neutral-800 border-neutral-700'
+                    : 'text-neutral-300 bg-obsidian-800 border-bronze-bright/20'
                 }`}
               >
                 Net:{' '}
@@ -393,14 +472,14 @@ export default function ShowcaseView() {
           {/* Base Yield & Neighbor Synergy Breakdown Pills */}
           {!isStagedWildcard && stagedBadge && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="px-2.5 py-0.5 rounded-full border border-neutral-700 bg-neutral-800/90 text-neutral-200 text-[11px] font-mono font-semibold whitespace-nowrap">
+              <span className={`px-2.5 py-0.5 rounded-full border border-bronze-bright/20 bg-obsidian-850/90 text-ivory text-[11px] font-semibold whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
                 Base: +{baseYield} <InkDrop />
                 /day
               </span>
               {stagedSynergies.map((s, idx) => (
                 <span
                   key={idx}
-                  className={`px-2.5 py-0.5 rounded-full border text-[11px] font-mono font-bold ${s.color}`}
+                  className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${s.color}`}
                 >
                   {s.label}
                 </span>
@@ -435,15 +514,15 @@ export default function ShowcaseView() {
           )}
 
           {/* Action Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-neutral-800">
-            <div className="text-xs font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-bronze-bright/12">
+            <div className="text-xs">
               {stagedBadge && !isStagedWildcard ? (
-                <span className="text-neutral-400 whitespace-nowrap">
-                  Cost: <strong className="text-white">{inscribeCost.toLocaleString()}</strong>{' '}
+                <span className={`text-neutral-400 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
+                  Cost: <strong className="text-ivory">{inscribeCost.toLocaleString()}</strong>{' '}
                   <InkDrop />
                 </span>
               ) : (
-                <span className="text-neutral-500 text-[11px]">
+                <span className="text-neutral-500 text-[11px] font-sans">
                   {!stagedSlotId ? 'Select a slot above to preview yield' : 'Select a badge below'}
                 </span>
               )}
@@ -454,7 +533,7 @@ export default function ShowcaseView() {
                 variant="ghost"
                 size="sm"
                 onClick={cancelInscription}
-                className="h-8 px-3 text-xs rounded-lg border border-red-900/60 bg-red-950/30 text-red-300 hover:border-red-600 hover:bg-red-900/40 hover:text-white cursor-pointer transition-all active:scale-95"
+                className="h-8 px-3 text-xs rounded-lg border border-red-900/60 bg-red-950/35 text-red-300 hover:border-red-600 hover:bg-red-900/45 hover:text-white cursor-pointer transition-all active:scale-95"
               >
                 Cancel
               </Button>
@@ -462,7 +541,13 @@ export default function ShowcaseView() {
                 size="sm"
                 disabled={!stagedSlotId || !stagedBadge || isStagedWildcard || !canAfford}
                 onClick={() => confirmInscription()}
-                className="h-8 px-3.5 text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1 cursor-pointer transition-all active:scale-95"
+                className={`h-8 px-3.5 text-xs font-bold gap-1 rounded-lg transition-all ${
+                  stagedSlotId && stagedBadge && !isStagedWildcard && canAfford
+                    ? `${CONTROL_THEMES.ctaGlossyEmerald} cursor-pointer active:scale-95 ${
+                        activeTutorialStep === 'inscribedBadge' ? CONTROL_THEMES.tutorialHighlight : ''
+                      }`
+                    : CONTROL_THEMES.ctaDisabled
+                }`}
               >
                 <Check size={14} />
                 Inscribe
@@ -471,6 +556,7 @@ export default function ShowcaseView() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -1,12 +1,11 @@
-// Run inside: frontend/
 // src/components/forge/ForgeAltarSlots.tsx
 
 import React from 'react';
 import { motion } from 'framer-motion';
 import type { Badge } from '@/store/useShowcaseStore';
 import BadgeCard from '@/components/BadgeCard';
-import { X, Sparkles } from 'lucide-react';
-import { getTierTheme } from '@/lib/theme';
+import { X, Plus } from 'lucide-react';
+import { getTierTheme, SURFACE_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 interface ForgeAltarSlotsProps {
   slots: (Badge | null)[];
@@ -26,7 +25,6 @@ export default function ForgeAltarSlots({
   const activeTheme = activeTier ? getTierTheme(activeTier) : null;
   const strokeColor = activeTheme ? activeTheme.stroke : '#404040';
   const glowColor = activeTheme ? activeTheme.glowColor : 'transparent';
-  const ringClass = activeTheme ? activeTheme.ring : 'border-neutral-800 ring-transparent';
 
   const slottedCount = slots.filter(Boolean).length;
 
@@ -64,14 +62,14 @@ export default function ForgeAltarSlots({
             >
               {badge ? (
                 <div
-                  className="relative group w-full aspect-[3/4] max-w-[100px] xs:max-w-[115px] sm:max-w-[125px] rounded-xl transition-all shadow-lg cursor-pointer"
+                  className="relative group w-full aspect-square max-w-[100px] xs:max-w-[115px] sm:max-w-[125px] transition-all cursor-pointer"
                   onClick={() => strikeStep === 0 && onRemoveBadge(index)}
                   title="Click anywhere on slot to remove badge"
                 >
                   <div
-                    className={`w-full h-full rounded-xl ring-1 ${ringClass}`}
+                    className="w-full h-full"
                     style={{
-                      boxShadow: isValidRecipe ? `0 0 12px ${glowColor}` : undefined,
+                      filter: isValidRecipe ? `drop-shadow(0 0 10px ${glowColor})` : undefined,
                     }}
                   >
                     <BadgeCard
@@ -97,15 +95,15 @@ export default function ForgeAltarSlots({
                 </div>
               ) : (
                 <div
-                  className="w-full aspect-[3/4] max-w-[100px] xs:max-w-[115px] sm:max-w-[125px] rounded-xl border border-dashed border-neutral-800 bg-neutral-950/70 flex flex-col items-center justify-center p-1.5 sm:p-2 text-center transition-all hover:border-neutral-700 hover:bg-neutral-900/40 select-none shadow-inner"
+                  className={`w-full aspect-square max-w-[100px] xs:max-w-[115px] sm:max-w-[125px] flex flex-col items-center justify-center p-1.5 sm:p-2 text-center select-none ${SURFACE_THEMES.socketEmpty}`}
                 >
-                  <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-md border border-neutral-800 bg-neutral-900/60 flex items-center justify-center mb-1 sm:mb-1.5 opacity-60">
-                    <Sparkles size={11} className="text-neutral-500" />
+                  <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-md border border-bronze-bright/20 bg-obsidian-900/80 flex items-center justify-center mb-1 sm:mb-1.5 opacity-75">
+                    <Plus size={12} className="text-bronze-bright/70" />
                   </div>
-                  <span className="text-[9px] sm:text-[10px] font-mono font-bold tracking-wider uppercase text-neutral-500">
+                  <span className={`text-[10px] font-semibold tracking-normal text-neutral-400 ${TYPOGRAPHY_THEMES.uiLabel}`}>
                     Slot {index + 1}
                   </span>
-                  <span className="text-[8px] sm:text-[9px] text-neutral-600 mt-0.5">Empty</span>
+                  <span className="text-[9px] text-neutral-500 mt-0.5 tracking-normal">Empty</span>
                 </div>
               )}
             </div>

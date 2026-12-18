@@ -1,9 +1,9 @@
-// Run inside: frontend/
 // src/components/gacha/PackTierSelector.tsx
 
 import React from 'react';
 import { type PackType, PACK_CONFIGS } from '@/store/useShowcaseStore';
 import { THEME } from './gachaTheme';
+import { SURFACE_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 interface PackTierSelectorProps {
   activePackType: PackType;
@@ -12,6 +12,12 @@ interface PackTierSelectorProps {
 }
 
 const PACK_ORDER: PackType[] = ['explorer', 'adventurer', 'degen'];
+
+const OPAQUE_ACTIVE_PILL: Record<PackType, string> = {
+  explorer: 'bg-emerald-950 border-emerald-600 text-emerald-300',
+  adventurer: 'bg-blue-950 border-blue-600 text-blue-300',
+  degen: 'bg-purple-950 border-purple-600 text-purple-300',
+};
 
 export default function PackTierSelector({
   activePackType,
@@ -31,18 +37,18 @@ export default function PackTierSelector({
             key={packType}
             type="button"
             onClick={() => onSelectPack(packType)}
-            className={`relative overflow-visible min-h-[48px] sm:min-h-[52px] px-2.5 sm:px-3 py-2 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
+            className={`relative overflow-visible min-h-[48px] sm:min-h-[52px] px-2.5 sm:px-3 py-2 flex items-center justify-center transition-all cursor-pointer ${
               isActive
-                ? `${theme.border} bg-neutral-900 shadow-md ring-1 ${theme.ring}`
-                : 'border-neutral-800 bg-neutral-900/70 hover:bg-neutral-800/80 hover:border-neutral-700'
+                ? `${SURFACE_THEMES.panelCompact} ${theme.border} ${theme.bgMuted} ring-1 ${theme.ring}`
+                : `${SURFACE_THEMES.well} ${theme.borderMuted} ${theme.bgMuted} hover:brightness-125`
             }`}
           >
-            {/* Duplicate-Style Corner Counter Pill */}
+            {/* Opaque Corner Counter Pill */}
             <span
-              className={`absolute -top-2 -right-1.5 text-xs font-mono font-extrabold px-1.5 py-0.5 rounded-full border shadow-md z-10 leading-none ${
+              className={`absolute -top-2 -right-1.5 text-xs px-1.5 py-0.5 rounded-full border shadow-md z-10 leading-none ${TYPOGRAPHY_THEMES.numericValue} ${
                 isActive
-                  ? theme.badge
-                  : 'bg-neutral-950 border-neutral-700/80 text-neutral-400'
+                  ? OPAQUE_ACTIVE_PILL[packType]
+                  : `bg-obsidian-950 ${theme.borderMuted} ${theme.textMuted}`
               }`}
             >
               x{count}
@@ -50,8 +56,8 @@ export default function PackTierSelector({
 
             {/* Centered Pack Label Inheriting Pack Color */}
             <span
-              className={`text-center text-xs sm:text-[13px] font-extrabold leading-tight tracking-wide ${
-                isActive ? theme.text : 'text-neutral-300'
+              className={`text-center text-xs sm:text-sm font-display font-medium tracking-normal leading-snug ${
+                isActive ? theme.text : theme.textMuted
               }`}
             >
               {config.name}
