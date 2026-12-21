@@ -22,6 +22,11 @@ function runCmd(bin, args, cwd = ROOT_DIR) {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      SCARB_OFFLINE: 'true',
+      PATH: `${process.env.HOME}/.local/bin:${process.env.PATH || ''}`,
+    },
   });
 }
 
@@ -77,17 +82,21 @@ async function main() {
   const deployed = await isAccountDeployed(provider, deployerAddress);
   if (!deployed) {
     console.log(`Deploying ${ACCOUNT_NAME} account contract...`);
-    const out = runCmd('sncast', ['account', 'deploy', '--url', rpcUrl, '--name', ACCOUNT_NAME], CONTRACTS_DIR);
+    const out = runCmd(
+      'sncast',
+      ['--wait', 'account', 'deploy', '--silent', '--url', rpcUrl, '--name', ACCOUNT_NAME],
+      CONTRACTS_DIR
+    );
     console.log(out.trim());
   } else {
     console.log('Deployer account already deployed onchain.');
   }
 
   // 2. Build contracts & refresh ABI
-  console.log('Building Pure Cairo 2 contracts (scarb build)...');
-  runCmd('scarb', ['build'], CONTRACTS_DIR);
+  console.log('Building Pure Cairo 2 contracts (scarb --release build)...');
+  runCmd('scarb', ['--release', 'build'], CONTRACTS_DIR);
 
-  const sierraPath = path.join(CONTRACTS_DIR, 'target/dev/loot_showcase_LootShowcase.contract_class.json');
+  const sierraPath = path.join(CONTRACTS_DIR, 'target/release/loot_showcase_LootShowcase.contract_class.json');
   const sierra = json.parse(fs.readFileSync(sierraPath, 'utf8'));
   fs.writeFileSync(ABI_OUTPUT_PATH, JSON.stringify(sierra.abi, null, 2) + '\n');
   const computedClassHash = hash.computeContractClassHash(sierra);
@@ -101,7 +110,7 @@ async function main() {
     console.log('Declaring LootShowcase contract class...');
     const declareOut = runCmd(
       'sncast',
-      ['--account', ACCOUNT_NAME, 'declare', '--url', rpcUrl, '--contract-name', 'LootShowcase'],
+      ['--wait', '--account', ACCOUNT_NAME, 'declare', '--url', rpcUrl, '--contract-name', 'LootShowcase'],
       CONTRACTS_DIR
     );
     console.log(declareOut.trim());
@@ -115,6 +124,7 @@ async function main() {
   const deployOut = runCmd(
     'sncast',
     [
+      '--wait',
       '--account',
       ACCOUNT_NAME,
       '--json',

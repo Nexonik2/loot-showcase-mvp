@@ -370,3 +370,15 @@ export async function executeInscribeSlot(
   await provider.waitForTransaction(transaction_hash);
   return { txHash: transaction_hash };
 }
+
+export async function executeTestnetAdvanceDays(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  days: number
+): Promise<{ txHash: string }> {
+  const provider = getRpcProvider();
+  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
+  const { transaction_hash } = await contract.invoke('testnet_advance_days', [days]);
+  await provider.waitForTransaction(transaction_hash);
+  return { txHash: transaction_hash };
+}

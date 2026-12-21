@@ -10,6 +10,7 @@ import { useShowcaseStore } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
 import { useChainStore } from '@/store/useChainStore';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
+import { STARKNET_CONFIG } from '@/lib/starknet/config';
 import { truncateAddress } from '@/lib/starknet/evmSessionWallet';
 import StarknetWalletModal from '@/components/starknet/StarknetWalletModal';
 
@@ -52,11 +53,17 @@ export default function DashboardHeader({
     }
   }, [chainMode, starknetAddress, refreshAccountAndState]);
 
-  // Total unclaimed rewards across Daily/Weekly quests, Daily Faucet, and Seasonal Calendar
+  // Total unclaimed rewards across Daily/Weekly quests (Sandbox only), Daily Faucet, and Seasonal Calendar
   const totalUnclaimedRewards = useMemo(() => {
+    if (chainMode === 'sepolia' && !starknetAddress) {
+      return 0;
+    }
+
     const unclaimedQuests =
-      dailyQuests.filter((q) => q.isCompleted && !q.isClaimed).length +
-      weeklyQuests.filter((q) => q.isCompleted && !q.isClaimed).length;
+      chainMode === 'sepolia'
+        ? 0
+        : dailyQuests.filter((q) => q.isCompleted && !q.isClaimed).length +
+          weeklyQuests.filter((q) => q.isCompleted && !q.isClaimed).length;
 
     const unclaimedFaucet = isDailyFaucetClaimed ? 0 : 1;
 
@@ -67,11 +74,31 @@ export default function DashboardHeader({
     ).length;
 
     return unclaimedQuests + unclaimedFaucet + unclaimedCalendar;
-  }, [dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, currentDay]);
+  }, [chainMode, starknetAddress, dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, currentDay]);
 
-  // Continuous real-time countdown for the active 2-Hour Epoch
+  // Continuous real-time countdown (2h local epoch in Sandbox, 24h onchain rollover in Sepolia)
   useEffect(() => {
     const updateEpochTimer = () => {
+      if (chainMode === 'sepolia') {
+        if (currentDay >= TOTAL_SEASON_DAYS) {
+          setEpochTimeRemaining('Season End');
+          return;
+        }
+        const nowSec = Math.floor(Date.now() / 1000);
+        const startSec = STARKNET_CONFIG.seasonStartTimestamp || nowSec;
+        const elapsed = Math.max(0, nowSec - startSec);
+        const remSec = 86400 - (elapsed % 86400);
+
+        const epHours = Math.floor(remSec / 3600);
+        const epMinutes = Math.floor((remSec % 3600) / 60);
+        const epSeconds = remSec % 60;
+
+        setEpochTimeRemaining(
+          `${epHours.toString().padStart(2, '0')}:${epMinutes.toString().padStart(2, '0')}:${epSeconds.toString().padStart(2, '0')}`
+        );
+        return;
+      }
+
       const now = Date.now();
       const epochMs = EPOCH_HOURS * 60 * 60 * 1000;
       const msIntoCurrentEpoch = now % epochMs;
@@ -85,7 +112,7 @@ export default function DashboardHeader({
         `${epHours.toString().padStart(2, '0')}:${epMinutes.toString().padStart(2, '0')}:${epSeconds.toString().padStart(2, '0')}`
       );
 
-      if (msRemainingInEpoch < 1000 && chainMode === 'sandbox') {
+      if (msRemainingInEpoch < 1000) {
         advanceDay();
       }
     };
@@ -93,7 +120,7 @@ export default function DashboardHeader({
     updateEpochTimer();
     const interval = setInterval(updateEpochTimer, 1000);
     return () => clearInterval(interval);
-  }, [advanceDay, chainMode]);
+  }, [advanceDay, chainMode, currentDay]);
 
   // Duplicate events array to form a continuous, seamless loop
   const displayEvents = events.length > 0 ? [...events, ...events] : [];

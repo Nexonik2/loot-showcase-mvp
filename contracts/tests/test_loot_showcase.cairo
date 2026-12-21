@@ -148,7 +148,7 @@ fn test_faucet_streak_rollover_and_holder_multiplier() {
 }
 
 #[test]
-#[should_panic(expected: ("Already claimed today",))]
+#[should_panic(expected: ('Already claimed today',))]
 fn test_faucet_rejects_double_claim_same_day() {
     let dispatcher = deploy_showcase(0);
     cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(2));
@@ -505,7 +505,7 @@ fn test_evm_alignment_secp256k1_and_merkle() {
 }
 
 #[test]
-#[should_panic(expected: ("EVM wallet already claimed",))]
+#[should_panic(expected: ('EVM wallet already claimed',))]
 fn test_evm_alignment_rejects_sybil_replay() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
@@ -520,7 +520,7 @@ fn test_evm_alignment_rejects_sybil_replay() {
 }
 
 #[test]
-#[should_panic(expected: ("Wildcards cannot inscribe",))]
+#[should_panic(expected: ('Wildcards cannot inscribe',))]
 fn test_inscribe_rejects_wildcard() {
     let dispatcher = deploy_showcase(0);
     cheat_block_timestamp(
@@ -553,7 +553,7 @@ fn test_day_50_freeze_and_showcase_unlock() {
 }
 
 #[test]
-#[should_panic(expected: ("Season frozen at Day 50",))]
+#[should_panic(expected: ('Season frozen at Day 50',))]
 fn test_day_50_blocks_gameplay() {
     let dispatcher = deploy_showcase(0);
     cheat_block_timestamp(
@@ -564,7 +564,7 @@ fn test_day_50_blocks_gameplay() {
 }
 
 #[test]
-#[should_panic(expected: ("Showcase soulbound until Day 50",))]
+#[should_panic(expected: ('Showcase soulbound until Day 50',))]
 fn test_showcase_soulbound_before_day_50() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
@@ -577,7 +577,43 @@ fn test_showcase_soulbound_before_day_50() {
 }
 
 #[test]
-#[should_panic(expected: ("Max 1 wildcard per forge",))]
+fn test_testnet_advance_days_isolation() {
+    let dispatcher = deploy_showcase(0);
+
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(5));
+    dispatcher.claim_daily_faucet();
+    dispatcher.testnet_advance_days(1);
+    assert!(dispatcher.get_player_snapshot(player_a()).current_season_day == 2, "Expected player_a day 2");
+    dispatcher.claim_daily_faucet();
+    dispatcher.claim_calendar_day(2);
+
+    let snap_a = dispatcher.get_player_snapshot(player_a());
+    assert!(snap_a.state.current_streak == 2, "Expected streak 2 after advance");
+    assert!(dispatcher.get_player_snapshot(player_b()).current_season_day == 1, "player_b day should stay 1");
+}
+
+#[test]
+fn test_testnet_advance_days_day50_unlock() {
+    let dispatcher = deploy_showcase(test_merkle_root());
+    align_test_whale(dispatcher);
+
+    let token_id: u256 = {
+        let f: felt252 = player_a().into();
+        f.into()
+    };
+
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    dispatcher.testnet_advance_days(50);
+    dispatcher.transfer_showcase(player_b(), token_id);
+    assert!(dispatcher.owner_of_showcase(token_id) == player_b(), "Expected unlocked transfer");
+
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+    let claimed = dispatcher.claim_daily_faucet();
+    assert!(claimed == 165, "player_b should remain active on Day 1");
+}
+
+#[test]
+#[should_panic(expected: ('Max 1 wildcard per forge',))]
 fn test_forge_rejects_two_wildcards() {
     let b_p0_s0 = encode_badge_id(5, 0, 0);
     let wc_t5 = encode_badge_id(5, WILDCARD_PROJECT, WILDCARD_SHAPE);
@@ -587,7 +623,7 @@ fn test_forge_rejects_two_wildcards() {
 }
 
 #[test]
-#[should_panic(expected: ("Mixed shape needs 2+1 projects",))]
+#[should_panic(expected: ('Mixed shape needs 2+1 projects',))]
 fn test_forge_rejects_three_distinct_projects_same_shape() {
     let b_p0_s0 = encode_badge_id(5, 0, 0);
     let b_p1_s0 = encode_badge_id(5, 1, 0);
@@ -598,7 +634,7 @@ fn test_forge_rejects_three_distinct_projects_same_shape() {
 }
 
 #[test]
-#[should_panic(expected: ("T1 cannot be forged",))]
+#[should_panic(expected: ('T1 cannot be forged',))]
 fn test_forge_rejects_tier_1() {
     let b_t1 = encode_badge_id(1, 0, 0);
     let loot_showcase::forge::ForgeResolution {
@@ -607,7 +643,7 @@ fn test_forge_rejects_tier_1() {
 }
 
 #[test]
-#[should_panic(expected: ("Mismatched badge tiers",))]
+#[should_panic(expected: ('Mismatched badge tiers',))]
 fn test_forge_rejects_mismatched_tiers() {
     let b_t5 = encode_badge_id(5, 0, 0);
     let b_t4 = encode_badge_id(4, 0, 0);

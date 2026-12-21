@@ -3,10 +3,12 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
+  DEFAULT_TUTORIAL_PROGRESS,
   useShowcaseStore,
   type Badge,
   type BadgeShape,
   type PackType,
+  type TutorialProgress,
 } from './useShowcaseStore';
 import { isContractConfigured } from '@/lib/starknet/config';
 import {
@@ -26,6 +28,7 @@ import {
   executeForgeBatch,
   executeInscribeSlot,
   executeOpenPacksBatch,
+  executeTestnetAdvanceDays,
   fetchOnchainPlayerData,
   fetchSessionAccountStatus,
 } from '@/lib/starknet/onchainAdapter';
@@ -35,6 +38,53 @@ export type TxStatus = 'idle' | 'signing' | 'submitting' | 'confirmed' | 'error'
 
 const SANDBOX_BACKUP_KEY = 'loot-showcase-sandbox-backup';
 const SESSION_KEY_STORAGE = 'loot-showcase-starknet-session-key';
+
+const EMPTY_ONCHAIN_STATE: Parameters<
+  ReturnType<typeof useShowcaseStore.getState>['hydrateFromChain']
+>[0] = {
+  inkBalance: 0,
+  currentDay: 1,
+  calendarProgress: 1,
+  claimedCalendarDays: [],
+  currentStreak: 0,
+  isDailyFaucetClaimed: false,
+  claimMultiplierBonus: 0,
+  holderMultBps: 10000,
+  unopenedPacks: { explorer: 0, adventurer: 0, degen: 0 },
+  traits: {},
+  slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
+  badges: {},
+};
+
+function mergeSepoliaTutorialFromPayload(
+  prev: TutorialProgress,
+  payload: {
+    inkBalance: number;
+    claimedCalendarDays: number[];
+    isDailyFaucetClaimed: boolean;
+    aligned: boolean;
+    unopenedPacks: Record<PackType, number>;
+    slots: Record<number, Badge | null>;
+    badges: Record<string, Badge>;
+  }
+): TutorialProgress {
+  const totalPacks = Object.values(payload.unopenedPacks).reduce((sum, count) => sum + count, 0);
+  const badgeCount = Object.keys(payload.badges).length;
+  const hasInscribedSlot = Object.values(payload.slots).some((slot) => slot !== null);
+
+  return {
+    claimedInk:
+      prev.claimedInk ||
+      payload.isDailyFaucetClaimed ||
+      payload.inkBalance > 0 ||
+      payload.aligned ||
+      payload.claimedCalendarDays.length > 0,
+    boughtPack: prev.boughtPack || totalPacks > 0 || badgeCount > 0 || hasInscribedSlot,
+    openedPack: prev.openedPack || badgeCount > 0 || hasInscribedSlot,
+    forgedBadge: prev.forgedBadge,
+    inscribedBadge: prev.inscribedBadge || hasInscribedSlot,
+  };
+}
 
 function getStoredSessionKey(): string | null {
   if (typeof sessionStorage === 'undefined') return null;
@@ -98,6 +148,8 @@ export interface ChainState {
   txMessage: string | null;
   lastTxHash: string | null;
   lastError: string | null;
+  sepoliaTutorialDismissed: boolean;
+  sepoliaTutorialProgress: TutorialProgress;
 
   setMode: (mode: NetworkMode) => Promise<void>;
   connectEvm: () => Promise<boolean>;
@@ -107,6 +159,8 @@ export interface ChainState {
   deploySessionAccount: () => Promise<boolean>;
   alignEvmWallet: (customEntry?: EligibilityEntry) => Promise<boolean>;
   clearError: () => void;
+  dismissSepoliaTutorial: () => void;
+  resetSepoliaTutorial: () => void;
 
   // Onchain gameplay actions
   onchainClaimDailyFaucet: () => Promise<boolean>;
@@ -119,6 +173,7 @@ export interface ChainState {
   ) => Promise<Badge[]>;
   onchainForgeBatch: (trios: ReadonlyArray<ReadonlyArray<Badge>>) => Promise<Badge[]>;
   onchainInscribeSlot: (slotId: number, badge: Badge) => Promise<boolean>;
+  onchainTestnetAdvanceDays: (days: number) => Promise<boolean>;
 }
 
 export const useChainStore = create<ChainState>()(
@@ -137,8 +192,18 @@ export const useChainStore = create<ChainState>()(
       txMessage: null,
       lastTxHash: null,
       lastError: null,
+      sepoliaTutorialDismissed: false,
+      sepoliaTutorialProgress: { ...DEFAULT_TUTORIAL_PROGRESS },
 
       clearError: () => set({ lastError: null }),
+
+      dismissSepoliaTutorial: () => set({ sepoliaTutorialDismissed: true }),
+
+      resetSepoliaTutorial: () =>
+        set({
+          sepoliaTutorialDismissed: false,
+          sepoliaTutorialProgress: { ...DEFAULT_TUTORIAL_PROGRESS },
+        }),
 
       setMode: async (nextMode) => {
         const current = get().mode;
@@ -146,6 +211,7 @@ export const useChainStore = create<ChainState>()(
 
         if (nextMode === 'sepolia') {
           snapshotSandboxBeforeSepolia();
+          useShowcaseStore.getState().hydrateFromChain(EMPTY_ONCHAIN_STATE);
           set({ mode: 'sepolia', lastError: null });
           if (get().starknetAddress && !getStoredSessionKey() && get().walletKind === 'qa') {
             await get().connectQaWallet(get().qaWalletIndex);
@@ -200,6 +266,9 @@ export const useChainStore = create<ChainState>()(
 
       disconnectWallet: () => {
         setStoredSessionKey(null);
+        if (get().mode === 'sepolia') {
+          useShowcaseStore.getState().hydrateFromChain(EMPTY_ONCHAIN_STATE);
+        }
         set({
           evmAddress: null,
           starknetAddress: null,
@@ -235,10 +304,14 @@ export const useChainStore = create<ChainState>()(
 
           if (get().mode === 'sepolia' && isContractConfigured()) {
             const payload = await fetchOnchainPlayerData(starknetAddress);
-            set({
+            set((state) => ({
               isAligned: payload.aligned,
               holderMultBps: payload.holderMultBps,
-            });
+              sepoliaTutorialProgress: mergeSepoliaTutorialFromPayload(
+                { ...DEFAULT_TUTORIAL_PROGRESS, ...state.sepoliaTutorialProgress },
+                payload
+              ),
+            }));
             useShowcaseStore.getState().hydrateFromChain(payload);
           }
         } catch (err) {
@@ -340,7 +413,16 @@ export const useChainStore = create<ChainState>()(
         set({ txStatus: 'submitting', txMessage: 'Claiming daily faucet...', lastError: null });
         try {
           const { txHash } = await executeClaimDailyFaucet(starknetAddress, sessionKey);
-          set({ txStatus: 'confirmed', txMessage: 'Daily faucet claimed', lastTxHash: txHash });
+          set((state) => ({
+            txStatus: 'confirmed',
+            txMessage: 'Daily faucet claimed',
+            lastTxHash: txHash,
+            sepoliaTutorialProgress: {
+              ...DEFAULT_TUTORIAL_PROGRESS,
+              ...state.sepoliaTutorialProgress,
+              claimedInk: true,
+            },
+          }));
           await get().refreshAccountAndState();
           return true;
         } catch (err) {
@@ -363,7 +445,16 @@ export const useChainStore = create<ChainState>()(
         set({ txStatus: 'submitting', txMessage: `Claiming Calendar Day ${day}...`, lastError: null });
         try {
           const { txHash } = await executeClaimCalendarDay(starknetAddress, sessionKey, day);
-          set({ txStatus: 'confirmed', txMessage: `Claimed Day ${day}`, lastTxHash: txHash });
+          set((state) => ({
+            txStatus: 'confirmed',
+            txMessage: `Claimed Day ${day}`,
+            lastTxHash: txHash,
+            sepoliaTutorialProgress: {
+              ...DEFAULT_TUTORIAL_PROGRESS,
+              ...state.sepoliaTutorialProgress,
+              claimedInk: true,
+            },
+          }));
           await get().refreshAccountAndState();
           return true;
         } catch (err) {
@@ -386,7 +477,16 @@ export const useChainStore = create<ChainState>()(
         set({ txStatus: 'submitting', txMessage: `Buying ${count}x ${packType} pack...`, lastError: null });
         try {
           const { txHash } = await executeBuyPacks(starknetAddress, sessionKey, packType, count);
-          set({ txStatus: 'confirmed', txMessage: 'Packs purchased', lastTxHash: txHash });
+          set((state) => ({
+            txStatus: 'confirmed',
+            txMessage: 'Packs purchased',
+            lastTxHash: txHash,
+            sepoliaTutorialProgress: {
+              ...DEFAULT_TUTORIAL_PROGRESS,
+              ...state.sepoliaTutorialProgress,
+              boughtPack: true,
+            },
+          }));
           await get().refreshAccountAndState();
           return true;
         } catch (err) {
@@ -414,7 +514,16 @@ export const useChainStore = create<ChainState>()(
             count,
             affiliation
           );
-          set({ txStatus: 'confirmed', txMessage: 'Packs unsealed onchain', lastTxHash: txHash });
+          set((state) => ({
+            txStatus: 'confirmed',
+            txMessage: 'Packs unsealed onchain',
+            lastTxHash: txHash,
+            sepoliaTutorialProgress: {
+              ...DEFAULT_TUTORIAL_PROGRESS,
+              ...state.sepoliaTutorialProgress,
+              openedPack: true,
+            },
+          }));
           await get().refreshAccountAndState();
           return badges;
         } catch (err) {
@@ -433,7 +542,16 @@ export const useChainStore = create<ChainState>()(
         set({ txStatus: 'submitting', txMessage: 'Forging badges on Starknet...', lastError: null });
         try {
           const { txHash, badges } = await executeForgeBatch(starknetAddress, sessionKey, trios);
-          set({ txStatus: 'confirmed', txMessage: 'Forge confirmed onchain', lastTxHash: txHash });
+          set((state) => ({
+            txStatus: 'confirmed',
+            txMessage: 'Forge confirmed onchain',
+            lastTxHash: txHash,
+            sepoliaTutorialProgress: {
+              ...DEFAULT_TUTORIAL_PROGRESS,
+              ...state.sepoliaTutorialProgress,
+              forgedBadge: true,
+            },
+          }));
           await get().refreshAccountAndState();
           return badges;
         } catch (err) {
@@ -458,7 +576,16 @@ export const useChainStore = create<ChainState>()(
             slotId,
             badge
           );
-          set({ txStatus: 'confirmed', txMessage: `Slot #${slotId} inscribed`, lastTxHash: txHash });
+          set((state) => ({
+            txStatus: 'confirmed',
+            txMessage: `Slot #${slotId} inscribed`,
+            lastTxHash: txHash,
+            sepoliaTutorialProgress: {
+              ...DEFAULT_TUTORIAL_PROGRESS,
+              ...state.sepoliaTutorialProgress,
+              inscribedBadge: true,
+            },
+          }));
           await get().refreshAccountAndState();
           return true;
         } catch (err) {
@@ -466,6 +593,37 @@ export const useChainStore = create<ChainState>()(
             txStatus: 'error',
             txMessage: null,
             lastError: err instanceof Error ? err.message : 'Inscription failed',
+          });
+          return false;
+        }
+      },
+
+      onchainTestnetAdvanceDays: async (days) => {
+        const { starknetAddress, isSessionDeployed } = get();
+        const sessionKey = getStoredSessionKey();
+        if (!starknetAddress || !sessionKey || !isSessionDeployed) {
+          set({ lastError: 'Deploy your Starknet session account in the Wallet panel first.' });
+          return false;
+        }
+        set({
+          txStatus: 'submitting',
+          txMessage: `Advancing ${days} testnet day${days === 1 ? '' : 's'} on Starknet...`,
+          lastError: null,
+        });
+        try {
+          const { txHash } = await executeTestnetAdvanceDays(starknetAddress, sessionKey, days);
+          set({
+            txStatus: 'confirmed',
+            txMessage: `Advanced +${days} testnet day${days === 1 ? '' : 's'}`,
+            lastTxHash: txHash,
+          });
+          await get().refreshAccountAndState();
+          return true;
+        } catch (err) {
+          set({
+            txStatus: 'error',
+            txMessage: null,
+            lastError: err instanceof Error ? err.message : 'Failed to advance testnet days',
           });
           return false;
         }
@@ -479,6 +637,8 @@ export const useChainStore = create<ChainState>()(
         starknetAddress: state.starknetAddress,
         walletKind: state.walletKind,
         qaWalletIndex: state.qaWalletIndex,
+        sepoliaTutorialDismissed: state.sepoliaTutorialDismissed,
+        sepoliaTutorialProgress: state.sepoliaTutorialProgress,
       }),
     }
   )

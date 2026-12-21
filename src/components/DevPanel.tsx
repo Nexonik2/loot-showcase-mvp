@@ -109,7 +109,12 @@ export default function DevPanel() {
   const setUiTheme = useShowcaseStore((state) => state.setUiTheme);
   const chainMode = useChainStore((state) => state.mode);
   const setChainMode = useChainStore((state) => state.setMode);
+  const isSessionDeployed = useChainStore((state) => state.isSessionDeployed);
+  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const onchainTestnetAdvanceDays = useChainStore((state) => state.onchainTestnetAdvanceDays);
+  const resetSepoliaTutorial = useChainStore((state) => state.resetSepoliaTutorial);
   const isSepoliaMode = chainMode === 'sepolia';
+  const isChainBusy = chainTxStatus === 'submitting' || chainTxStatus === 'signing';
 
   // Aggregate collection breakdown for the Stats tab
   const summary = useMemo(() => {
@@ -162,7 +167,11 @@ export default function DevPanel() {
   };
 
   const handleReplayTutorial = () => {
-    resetTutorial();
+    if (isSepoliaMode) {
+      resetSepoliaTutorial();
+    } else {
+      resetTutorial();
+    }
     setTutorialRestarted(true);
     setTimeout(() => setTutorialRestarted(false), 1800);
   };
@@ -530,18 +539,67 @@ export default function DevPanel() {
             {activeTab === 'sandbox' && (
               <div className="flex flex-col gap-3.5">
                 {isSepoliaMode && (
-                  <div className={`p-3 flex flex-col gap-2 border-amber-700/50 bg-amber-950/30 ${SURFACE_THEMES.well}`}>
-                    <span className="text-[11px] font-semibold text-amber-300">
-                      Sandbox cheats are disabled in Starknet Sepolia mode.
-                    </span>
-                    <Button
-                      size="sm"
-                      onClick={() => void setChainMode('sandbox')}
-                      className={`h-8 text-xs font-semibold rounded-lg cursor-pointer ${CONTROL_THEMES.ctaSecondary}`}
-                    >
-                      Switch to Local Sandbox
-                    </Button>
-                  </div>
+                  <>
+                    <div className={`p-3 flex flex-col gap-2 border-amber-700/50 bg-amber-950/30 ${SURFACE_THEMES.well}`}>
+                      <span className="text-[11px] font-semibold text-amber-300">
+                        Sandbox cheats are disabled in Starknet Sepolia mode.
+                      </span>
+                      <Button
+                        size="sm"
+                        onClick={() => void setChainMode('sandbox')}
+                        className={`h-8 text-xs font-semibold rounded-lg cursor-pointer ${CONTROL_THEMES.ctaSecondary}`}
+                      >
+                        Switch to Local Sandbox
+                      </Button>
+                    </div>
+
+                    <div className={`p-3 flex flex-col gap-2 border-blue-700/45 bg-blue-950/25 ${SURFACE_THEMES.well}`}>
+                      <span className={TYPOGRAPHY_THEMES.microLabel}>
+                        Sepolia Testnet Time Controls
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          size="sm"
+                          disabled={!isSessionDeployed || isChainBusy}
+                          onClick={() => void onchainTestnetAdvanceDays(1)}
+                          className={`ui-keep-dark h-8 text-xs font-medium rounded-lg ${
+                            !isSessionDeployed || isChainBusy
+                              ? CONTROL_THEMES.ctaDisabled
+                              : 'bg-blue-950/85 border border-blue-800/75 text-blue-200 hover:bg-blue-900 hover:text-white transition-all active:scale-95 cursor-pointer'
+                          }`}
+                        >
+                          <Calendar size={12} className="mr-1 text-blue-400" /> +1 Day (Onchain)
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={!isSessionDeployed || isChainBusy}
+                          onClick={() => void onchainTestnetAdvanceDays(5)}
+                          className={`ui-keep-dark h-8 text-xs font-medium rounded-lg ${
+                            !isSessionDeployed || isChainBusy
+                              ? CONTROL_THEMES.ctaDisabled
+                              : 'bg-blue-950/85 border border-blue-800/75 text-blue-200 hover:bg-blue-900 hover:text-white transition-all active:scale-95 cursor-pointer'
+                          }`}
+                        >
+                          <Calendar size={12} className="mr-1 text-blue-400" /> +5 Days (Onchain)
+                        </Button>
+                      </div>
+                      <Button
+                        size="sm"
+                        disabled={!isSessionDeployed || isChainBusy}
+                        onClick={() => void onchainTestnetAdvanceDays(50)}
+                        className={`ui-keep-dark h-8 w-full text-xs font-semibold rounded-lg ${
+                          !isSessionDeployed || isChainBusy
+                            ? CONTROL_THEMES.ctaDisabled
+                            : 'bg-purple-950/75 border border-purple-700/70 text-purple-200 hover:bg-purple-900/80 hover:text-white transition-all active:scale-95 cursor-pointer'
+                        }`}
+                      >
+                        Jump to Day 50 (Freeze &amp; Unlock NFT)
+                      </Button>
+                      <span className="text-[10px] leading-snug text-neutral-400">
+                        Advances time for your active wallet only. Jumping to Day 50 freezes gameplay for this wallet and unlocks Showcase NFT transfer.
+                      </span>
+                    </div>
+                  </>
                 )}
 
                 {/* 1. Fast Sandbox Injection */}

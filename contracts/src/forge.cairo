@@ -18,8 +18,8 @@ pub fn resolve_forge_recipe(
     let (t2, p2, s2) = decode_badge_id(b2);
     let (t3, p3, s3) = decode_badge_id(b3);
 
-    assert!(t1 == t2 && t2 == t3, "Mismatched badge tiers");
-    assert!(t1 >= 2 && t1 <= 5, "T1 cannot be forged");
+    assert(t1 == t2 && t2 == t3, 'Mismatched badge tiers');
+    assert(t1 >= 2 && t1 <= 5, 'T1 cannot be forged');
 
     let target_tier = t1 - 1;
     let ink_cost = get_forge_cost(t1);
@@ -41,7 +41,7 @@ pub fn resolve_forge_recipe(
         0
     });
 
-    assert!(wc_count <= 1, "Max 1 wildcard per forge");
+    assert(wc_count <= 1, 'Max 1 wildcard per forge');
 
     let rng_u256: u256 = poseidon_hash_span(
         array![entropy, player_felt, forge_nonce.into(), b1.into(), b2.into(), b3.into()].span(),
@@ -58,7 +58,7 @@ pub fn resolve_forge_recipe(
         } else {
             (p1, s1, p2, s2)
         };
-        assert!(reg_p1 == reg_p2, "Wildcard requires 2 same project");
+        assert(reg_p1 == reg_p2, 'Wildcard needs 2 same project');
         let chosen_shape = if (roll6 % 2) == 0 {
             reg_s1
         } else {
@@ -89,7 +89,7 @@ pub fn resolve_forge_recipe(
     }
 
     // Recipe 3: Mixed-Project Shape Merge (all same shape, strictly 2 of Project A + 1 of Project B)
-    assert!(s1 == s2 && s2 == s3, "Invalid mixed forge recipe");
+    assert(s1 == s2 && s2 == s3, 'Invalid mixed forge recipe');
     let (maj_proj, min_proj) = if p1 == p2 && p1 != p3 {
         (p1, p3)
     } else if p1 == p3 && p1 != p2 {
@@ -97,7 +97,7 @@ pub fn resolve_forge_recipe(
     } else if p2 == p3 && p2 != p1 {
         (p2, p1)
     } else {
-        panic!("Mixed shape needs 2+1 projects")
+        core::panic_with_felt252('Mixed shape needs 2+1 projects')
     };
 
     let pick = roll6 % 3;

@@ -62,7 +62,7 @@ pub fn calculate_claimable_yield(grid: ShowcaseGrid) -> u64 {
 }
 
 pub fn set_showcase_slot(grid: ShowcaseGrid, slot_id: u8, slot: ShowcaseSlot) -> ShowcaseGrid {
-    assert!(slot_id >= 1 && slot_id <= 8, "Invalid showcase slot id");
+    assert(slot_id >= 1 && slot_id <= 8, 'Invalid showcase slot id');
     let mut next = grid;
     if slot_id == 1 {
         next.slot1 = slot;

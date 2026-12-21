@@ -1,46 +1,73 @@
-use core::keccak::compute_keccak_byte_array;
+use core::keccak::cairo_keccak;
 use core::poseidon::poseidon_hash_span;
+use core::traits::DivRem;
 use starknet::ContractAddress;
 use starknet::eth_address::EthAddress;
 use starknet::eth_signature::verify_eth_signature;
 use starknet::secp256_trait::Signature;
 
-fn append_felt_hex_64(ref out: ByteArray, val: felt252) {
-    let hex_chars: ByteArray = "0123456789abcdef";
-    let mut v: u256 = val.into();
-    let mut nibbles: Array<u8> = array![];
+fn append_u128_hex_32(ref out: Array<u8>, mut x: u128) {
+    let d16: NonZero<u128> = 16_u128.try_into().unwrap();
+    let mut rev: Array<u8> = array![];
     let mut i: usize = 0;
-    while i < 64 {
-        let nib: u8 = (v % 16).try_into().unwrap();
-        nibbles.append(nib);
-        v /= 16;
+    while i < 32 {
+        let (q, r) = DivRem::div_rem(x, d16);
+        let nib: u8 = r.try_into().unwrap();
+        rev.append(if nib < 10 {
+            48 + nib
+        } else {
+            87 + nib
+        });
+        x = q;
         i += 1;
     }
-    out.append(@"0x");
-    let mut j: usize = 64;
+    let mut j: usize = 32;
     while j > 0 {
         j -= 1;
-        let ch = hex_chars.at((*nibbles.at(j)).into()).unwrap();
-        out.append_byte(ch);
+        out.append(*rev.at(j));
     }
 }
 
+fn pack_le_u64(bytes: Span<u8>, offset: usize, len: usize) -> u64 {
+    let mut word: u64 = 0;
+    let mut i: usize = len;
+    while i > 0 {
+        i -= 1;
+        word = word * 256 + (*bytes.at(offset + i)).into();
+    }
+    word
+}
+
 /// Computes the standard EIP-191 Ethereum Signed Message hash for binding `starknet_player`
-/// (`"Loot Showcase Alignment:" + 0x-padded-64-hex(starknet_player)`).
+/// (`"\x19Ethereum Signed Message:\n90Loot Showcase Alignment:0x" + 64-hex(starknet_player)` = 118 bytes).
 pub fn compute_alignment_msg_hash(starknet_player: ContractAddress) -> u256 {
-    let mut inner: ByteArray = "Loot Showcase Alignment:";
-    append_felt_hex_64(ref inner, starknet_player.into());
+    let mut words: Array<u64> = array![
+        0x7565726568744519_u64, // "\x19Ethereu"
+        0x64656e676953206d_u64, // "m Signed"
+        0x6567617373654d20_u64, // " Message"
+        0x746f6f4c30390a3a_u64, // ":\n90Loot"
+        0x736163776f685320_u64, // " Showcas"
+        0x6d6e67696c412065_u64, // "e Alignm"
+    ];
 
-    let mut payload: ByteArray = "";
-    payload.append_byte(0x19);
-    payload.append(@"Ethereum Signed Message:");
-    payload.append_byte(0x0a);
-    let len_str = format!("{}", inner.len());
-    payload.append(@len_str);
-    payload.append(@inner);
+    let val_felt: felt252 = starknet_player.into();
+    let val_u256: u256 = val_felt.into();
 
-    // compute_keccak_byte_array returns little-endian u256; reverse words/bytes into big-endian for verify_eth_signature
-    let le = compute_keccak_byte_array(@payload);
+    // Remaining 70 bytes: "ent:0x" (6 bytes) + 32 hex bytes(high) + 32 hex bytes(low)
+    let mut tail: Array<u8> = array![0x65, 0x6e, 0x74, 0x3a, 0x30, 0x78];
+    append_u128_hex_32(ref tail, val_u256.high);
+    append_u128_hex_32(ref tail, val_u256.low);
+
+    let span = tail.span();
+    let mut wi: usize = 0;
+    while wi < 8 {
+        words.append(pack_le_u64(span, wi * 8, 8));
+        wi += 1;
+    }
+    let last_word = pack_le_u64(span, 64, 6);
+
+    // cairo_keccak returns little-endian u256; reverse words/bytes into big-endian for verify_eth_signature
+    let le = cairo_keccak(ref words, last_word, 6);
     let low_rev = core::integer::u128_byte_reverse(le.high);
     let high_rev = core::integer::u128_byte_reverse(le.low);
     u256 { low: low_rev, high: high_rev }

@@ -1,3 +1,5 @@
+use core::panic_with_felt252;
+use core::traits::DivRem;
 use starknet::storage_access::StorePacking;
 
 pub const NUM_PROJECTS: u8 = 16;
@@ -19,12 +21,12 @@ pub const SEASON_DURATION_SECS: u64 = 50 * 86400;
 pub const DEFAULT_HOLDER_MULT_BPS: u16 = 10000;
 pub const BASE_FAUCET_INK: u64 = 150;
 
-const TWO_POW_8: u256 = 0x100;
-const TWO_POW_16: u256 = 0x10000;
-const TWO_POW_32: u256 = 0x100000000;
-const TWO_POW_40: u256 = 0x10000000000;
-const TWO_POW_64: u256 = 0x10000000000000000;
-const TWO_POW_11: u256 = 0x800;
+const TWO_POW_8_U128: u128 = 0x100;
+const TWO_POW_11_U128: u128 = 0x800;
+const TWO_POW_16_U128: u128 = 0x10000;
+const TWO_POW_32_U128: u128 = 0x100000000;
+const TWO_POW_40_U128: u128 = 0x10000000000;
+const TWO_POW_64_U128: u128 = 0x10000000000000000;
 
 #[derive(Copy, Drop, Serde, PartialEq, Debug)]
 pub struct PlayerState {
@@ -115,17 +117,17 @@ pub fn get_pack_cost(pack_type: u8) -> u64 {
     } else if pack_type == PACK_DEGEN {
         850
     } else {
-        panic!("Invalid pack type")
+        panic_with_felt252('Invalid pack type')
     }
 }
 
 pub fn get_forge_cost(source_tier: u8) -> u64 {
-    assert!(source_tier >= 2 && source_tier <= 5, "Invalid forge tier");
+    assert(source_tier >= 2 && source_tier <= 5, 'Invalid forge tier');
     (5_u64 - source_tier.into()) * 110_u64
 }
 
 pub fn get_inscribe_cost(tier: u8) -> u64 {
-    assert!(tier >= 1 && tier <= 5, "Invalid badge tier");
+    assert(tier >= 1 && tier <= 5, 'Invalid badge tier');
     (6_u64 - tier.into()) * 10_u64
 }
 
@@ -150,17 +152,17 @@ pub fn is_wildcard_id(badge_id: u16) -> bool {
 }
 
 pub fn encode_badge_id(tier: u8, project: u8, shape: u8) -> u16 {
-    assert!(tier >= 1 && tier <= 5, "Invalid badge tier");
+    assert(tier >= 1 && tier <= 5, 'Invalid badge tier');
     if project == WILDCARD_PROJECT || shape == WILDCARD_SHAPE {
         return 320 + (tier - 1).into();
     }
-    assert!(project < NUM_PROJECTS, "Invalid project id");
-    assert!(shape < NUM_SHAPES, "Invalid shape id");
+    assert(project < NUM_PROJECTS, 'Invalid project id');
+    assert(shape < NUM_SHAPES, 'Invalid shape id');
     (tier - 1).into() * 64 + project.into() * 4 + shape.into()
 }
 
 pub fn decode_badge_id(badge_id: u16) -> (u8, u8, u8) {
-    assert!(badge_id < NUM_BADGE_IDS, "Invalid badge id");
+    assert(badge_id < NUM_BADGE_IDS, 'Invalid badge id');
     if badge_id >= 320 {
         let tier: u8 = (badge_id - 320 + 1).try_into().unwrap();
         return (tier, WILDCARD_PROJECT, WILDCARD_SHAPE);
@@ -176,181 +178,170 @@ pub fn decode_badge_id(badge_id: u16) -> (u8, u8, u8) {
     )
 }
 
-fn pack_slot(slot: ShowcaseSlot) -> u256 {
+fn pack_slot(slot: ShowcaseSlot) -> u128 {
     if slot.tier == 0 {
         return 0;
     }
-    let t: u256 = (slot.tier & 0x7).into();
-    let p: u256 = (slot.project & 0x1f).into();
-    let s: u256 = (slot.shape & 0x7).into();
+    let t: u128 = (slot.tier & 0x7).into();
+    let p: u128 = (slot.project & 0x1f).into();
+    let s: u128 = (slot.shape & 0x7).into();
     t * 256 + p * 8 + s
 }
 
-fn unpack_slot(code: u256) -> ShowcaseSlot {
+fn unpack_slot(code: u128) -> ShowcaseSlot {
     if code == 0 {
         return empty_slot();
     }
-    let tier: u8 = ((code / 256) & 0x7).try_into().unwrap();
-    let project: u8 = ((code / 8) & 0x1f).try_into().unwrap();
-    let shape: u8 = (code & 0x7).try_into().unwrap();
-    ShowcaseSlot { tier, project, shape }
+    let (tier_part, rem) = DivRem::div_rem(code, 256_u128.try_into().unwrap());
+    let (proj_part, shape_part) = DivRem::div_rem(rem, 8_u128.try_into().unwrap());
+    ShowcaseSlot {
+        tier: (tier_part & 0x7).try_into().unwrap(),
+        project: (proj_part & 0x1f).try_into().unwrap(),
+        shape: (shape_part & 0x7).try_into().unwrap(),
+    }
 }
 
 pub impl PlayerStateStorePacking of StorePacking<PlayerState, felt252> {
     fn pack(value: PlayerState) -> felt252 {
-        let mut packed: u256 = value.ink_balance.into();
-        let mut shift: u256 = TWO_POW_64;
+        let mut low: u128 = value.ink_balance.into();
+        let mut shift: u128 = TWO_POW_64_U128;
 
-        packed += value.last_claim_day.into() * shift;
-        shift *= TWO_POW_8;
+        low += value.last_claim_day.into() * shift;
+        shift *= TWO_POW_8_U128;
 
-        packed += value.current_streak.into() * shift;
-        shift *= TWO_POW_8;
+        low += value.current_streak.into() * shift;
+        shift *= TWO_POW_8_U128;
 
-        packed += value.holder_mult_bps.into() * shift;
-        shift *= TWO_POW_16;
+        low += value.holder_mult_bps.into() * shift;
+        shift *= TWO_POW_16_U128;
 
-        packed += value.calendar_boost_pct.into() * shift;
-        shift *= TWO_POW_8;
+        low += value.calendar_boost_pct.into() * shift;
 
-        let mask40: u256 = value.calendar_claimed_mask.into() & 0xffffffffff;
-        packed += mask40 * shift;
-        shift *= TWO_POW_40;
+        let mut high: u128 = value.calendar_claimed_mask.into() & 0xffffffffff;
+        let mut hshift: u128 = TWO_POW_40_U128;
 
         if value.shiny {
-            packed += shift;
+            high += hshift;
         }
-        shift *= 2;
+        hshift *= 2;
         if value.aligned {
-            packed += shift;
+            high += hshift;
         }
-        shift *= 2;
+        hshift *= 2;
         if value.showcase_minted {
-            packed += shift;
+            high += hshift;
         }
 
-        packed.try_into().unwrap()
+        u256 { low, high }.try_into().unwrap()
     }
 
     fn unpack(value: felt252) -> PlayerState {
-        let mut v: u256 = value.into();
+        let u: u256 = value.into();
+        let d8: NonZero<u128> = TWO_POW_8_U128.try_into().unwrap();
+        let d16: NonZero<u128> = TWO_POW_16_U128.try_into().unwrap();
+        let d40: NonZero<u128> = TWO_POW_40_U128.try_into().unwrap();
+        let d64: NonZero<u128> = TWO_POW_64_U128.try_into().unwrap();
+        let d2: NonZero<u128> = 2_u128.try_into().unwrap();
 
-        let ink_balance: u64 = (v % TWO_POW_64).try_into().unwrap();
-        v /= TWO_POW_64;
+        let (lo1, ink_r) = DivRem::div_rem(u.low, d64);
+        let (lo2, last_claim_r) = DivRem::div_rem(lo1, d8);
+        let (lo3, streak_r) = DivRem::div_rem(lo2, d8);
+        let (lo4, mult_r) = DivRem::div_rem(lo3, d16);
+        let (_, boost_r) = DivRem::div_rem(lo4, d8);
 
-        let last_claim_day: u8 = (v % TWO_POW_8).try_into().unwrap();
-        v /= TWO_POW_8;
-
-        let current_streak: u8 = (v % TWO_POW_8).try_into().unwrap();
-        v /= TWO_POW_8;
-
-        let holder_mult_bps: u16 = (v % TWO_POW_16).try_into().unwrap();
-        v /= TWO_POW_16;
-
-        let calendar_boost_pct: u8 = (v % TWO_POW_8).try_into().unwrap();
-        v /= TWO_POW_8;
-
-        let calendar_claimed_mask: u64 = (v % TWO_POW_40).try_into().unwrap();
-        v /= TWO_POW_40;
-
-        let shiny = (v % 2) == 1;
-        v /= 2;
-        let aligned = (v % 2) == 1;
-        v /= 2;
-        let showcase_minted = (v % 2) == 1;
+        let (hi1, mask_r) = DivRem::div_rem(u.high, d40);
+        let (hi2, shiny_r) = DivRem::div_rem(hi1, d2);
+        let (hi3, aligned_r) = DivRem::div_rem(hi2, d2);
+        let (_, minted_r) = DivRem::div_rem(hi3, d2);
 
         PlayerState {
-            ink_balance,
-            last_claim_day,
-            current_streak,
-            holder_mult_bps,
-            calendar_boost_pct,
-            calendar_claimed_mask,
-            shiny,
-            aligned,
-            showcase_minted,
+            ink_balance: ink_r.try_into().unwrap(),
+            last_claim_day: last_claim_r.try_into().unwrap(),
+            current_streak: streak_r.try_into().unwrap(),
+            holder_mult_bps: mult_r.try_into().unwrap(),
+            calendar_boost_pct: boost_r.try_into().unwrap(),
+            calendar_claimed_mask: mask_r.try_into().unwrap(),
+            shiny: shiny_r == 1,
+            aligned: aligned_r == 1,
+            showcase_minted: minted_r == 1,
         }
     }
 }
 
 pub impl ShowcaseGridStorePacking of StorePacking<ShowcaseGrid, felt252> {
     fn pack(value: ShowcaseGrid) -> felt252 {
-        let mut packed: u256 = pack_slot(value.slot1);
-        let mut shift: u256 = TWO_POW_11;
+        let mut packed: u128 = pack_slot(value.slot1);
+        let mut shift: u128 = TWO_POW_11_U128;
         packed += pack_slot(value.slot2) * shift;
-        shift *= TWO_POW_11;
+        shift *= TWO_POW_11_U128;
         packed += pack_slot(value.slot3) * shift;
-        shift *= TWO_POW_11;
+        shift *= TWO_POW_11_U128;
         packed += pack_slot(value.slot4) * shift;
-        shift *= TWO_POW_11;
+        shift *= TWO_POW_11_U128;
         packed += pack_slot(value.slot5) * shift;
-        shift *= TWO_POW_11;
+        shift *= TWO_POW_11_U128;
         packed += pack_slot(value.slot6) * shift;
-        shift *= TWO_POW_11;
+        shift *= TWO_POW_11_U128;
         packed += pack_slot(value.slot7) * shift;
-        shift *= TWO_POW_11;
+        shift *= TWO_POW_11_U128;
         packed += pack_slot(value.slot8) * shift;
-        packed.try_into().unwrap()
+        packed.into()
     }
 
     fn unpack(value: felt252) -> ShowcaseGrid {
-        let mut v: u256 = value.into();
-        let slot1 = unpack_slot(v % TWO_POW_11);
-        v /= TWO_POW_11;
-        let slot2 = unpack_slot(v % TWO_POW_11);
-        v /= TWO_POW_11;
-        let slot3 = unpack_slot(v % TWO_POW_11);
-        v /= TWO_POW_11;
-        let slot4 = unpack_slot(v % TWO_POW_11);
-        v /= TWO_POW_11;
-        let slot5 = unpack_slot(v % TWO_POW_11);
-        v /= TWO_POW_11;
-        let slot6 = unpack_slot(v % TWO_POW_11);
-        v /= TWO_POW_11;
-        let slot7 = unpack_slot(v % TWO_POW_11);
-        v /= TWO_POW_11;
-        let slot8 = unpack_slot(v % TWO_POW_11);
-        ShowcaseGrid { slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8 }
+        let mut v: u128 = value.try_into().unwrap();
+        let d11: NonZero<u128> = TWO_POW_11_U128.try_into().unwrap();
+        let (q1, r1) = DivRem::div_rem(v, d11);
+        let (q2, r2) = DivRem::div_rem(q1, d11);
+        let (q3, r3) = DivRem::div_rem(q2, d11);
+        let (q4, r4) = DivRem::div_rem(q3, d11);
+        let (q5, r5) = DivRem::div_rem(q4, d11);
+        let (q6, r6) = DivRem::div_rem(q5, d11);
+        let (q7, r7) = DivRem::div_rem(q6, d11);
+        ShowcaseGrid {
+            slot1: unpack_slot(r1),
+            slot2: unpack_slot(r2),
+            slot3: unpack_slot(r3),
+            slot4: unpack_slot(r4),
+            slot5: unpack_slot(r5),
+            slot6: unpack_slot(r6),
+            slot7: unpack_slot(r7),
+            slot8: unpack_slot(q7),
+        }
     }
 }
 
 pub impl PackStashStorePacking of StorePacking<PackStash, felt252> {
     fn pack(value: PackStash) -> felt252 {
-        let mut packed: u256 = value.explorer_packs.into();
-        let mut shift: u256 = TWO_POW_32;
-        packed += value.adventurer_packs.into() * shift;
-        shift *= TWO_POW_32;
-        packed += value.degen_packs.into() * shift;
-        shift *= TWO_POW_32;
-        packed += value.explorer_nonce.into() * shift;
-        shift *= TWO_POW_32;
-        packed += value.adventurer_nonce.into() * shift;
-        shift *= TWO_POW_32;
-        packed += value.degen_nonce.into() * shift;
-        packed.try_into().unwrap()
+        let mut low: u128 = value.explorer_packs.into();
+        let mut shift: u128 = TWO_POW_32_U128;
+        low += value.adventurer_packs.into() * shift;
+        shift *= TWO_POW_32_U128;
+        low += value.degen_packs.into() * shift;
+        shift *= TWO_POW_32_U128;
+        low += value.explorer_nonce.into() * shift;
+
+        let high: u128 = value.adventurer_nonce.into()
+            + value.degen_nonce.into() * TWO_POW_32_U128;
+
+        u256 { low, high }.try_into().unwrap()
     }
 
     fn unpack(value: felt252) -> PackStash {
-        let mut v: u256 = value.into();
-        let explorer_packs: u32 = (v % TWO_POW_32).try_into().unwrap();
-        v /= TWO_POW_32;
-        let adventurer_packs: u32 = (v % TWO_POW_32).try_into().unwrap();
-        v /= TWO_POW_32;
-        let degen_packs: u32 = (v % TWO_POW_32).try_into().unwrap();
-        v /= TWO_POW_32;
-        let explorer_nonce: u32 = (v % TWO_POW_32).try_into().unwrap();
-        v /= TWO_POW_32;
-        let adventurer_nonce: u32 = (v % TWO_POW_32).try_into().unwrap();
-        v /= TWO_POW_32;
-        let degen_nonce: u32 = (v % TWO_POW_32).try_into().unwrap();
+        let u: u256 = value.into();
+        let d32: NonZero<u128> = TWO_POW_32_U128.try_into().unwrap();
+        let (lo1, exp_p) = DivRem::div_rem(u.low, d32);
+        let (lo2, adv_p) = DivRem::div_rem(lo1, d32);
+        let (exp_n, deg_p) = DivRem::div_rem(lo2, d32);
+        let (deg_n, adv_n) = DivRem::div_rem(u.high, d32);
 
         PackStash {
-            explorer_packs,
-            adventurer_packs,
-            degen_packs,
-            explorer_nonce,
-            adventurer_nonce,
-            degen_nonce,
+            explorer_packs: exp_p.try_into().unwrap(),
+            adventurer_packs: adv_p.try_into().unwrap(),
+            degen_packs: deg_p.try_into().unwrap(),
+            explorer_nonce: exp_n.try_into().unwrap(),
+            adventurer_nonce: adv_n.try_into().unwrap(),
+            degen_nonce: deg_n.try_into().unwrap(),
         }
     }
 }

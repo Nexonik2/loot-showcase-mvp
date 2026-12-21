@@ -41,7 +41,7 @@ fn roll_tier(pack_type: u8, r100: u8) -> u8 {
             2
         }
     } else {
-        panic!("Invalid pack type")
+        core::panic_with_felt252('Invalid pack type')
     }
 }
 
@@ -150,10 +150,10 @@ pub fn validate_pack_bias(pack_type: u8, bias: u8) {
         return;
     }
     if pack_type == PACK_EXPLORER {
-        assert!(bias < NUM_SHAPES, "Invalid shape bias");
+        assert(bias < NUM_SHAPES, 'Invalid shape bias');
     } else if pack_type == PACK_DEGEN {
-        assert!(bias < NUM_PROJECTS, "Invalid project bias");
+        assert(bias < NUM_PROJECTS, 'Invalid project bias');
     } else {
-        assert!(bias == NONE_BIAS, "Adventurer pack is unbiased");
+        assert(bias == NONE_BIAS, 'Adventurer pack is unbiased');
     }
 }

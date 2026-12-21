@@ -633,6 +633,18 @@
         ],
         "outputs": [],
         "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "testnet_advance_days",
+        "inputs": [
+          {
+            "name": "days",
+            "type": "core::integer::u8"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
       }
     ]
   },
@@ -936,6 +948,28 @@
   },
   {
     "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::TestnetDaysAdvanced",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "player",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "days_added",
+        "type": "core::integer::u8",
+        "kind": "data"
+      },
+      {
+        "name": "total_offset",
+        "type": "core::integer::u16",
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
     "name": "loot_showcase::loot_showcase::LootShowcase::Event",
     "kind": "enum",
     "variants": [
@@ -987,6 +1021,11 @@
       {
         "name": "ShowcaseTransferred",
         "type": "loot_showcase::loot_showcase::LootShowcase::ShowcaseTransferred",
+        "kind": "nested"
+      },
+      {
+        "name": "TestnetDaysAdvanced",
+        "type": "loot_showcase::loot_showcase::LootShowcase::TestnetDaysAdvanced",
         "kind": "nested"
       }
     ]

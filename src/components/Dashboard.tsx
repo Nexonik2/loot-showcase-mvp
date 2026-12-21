@@ -8,6 +8,7 @@ import {
   type Badge,
 } from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
+import { useChainStore } from '@/store/useChainStore';
 import { findCleanInventoryCandidate } from '@/lib/forgeHeuristics';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
 import DashboardHeader from './dashboard/DashboardHeader';
@@ -52,6 +53,16 @@ export default function Dashboard() {
   const dailyQuests = useQuestStore((state) => state.dailyQuests);
   const weeklyQuests = useQuestStore((state) => state.weeklyQuests);
 
+  const chainMode = useChainStore((state) => state.mode);
+  const starknetAddress = useChainStore((state) => state.starknetAddress);
+  const sepoliaTutorialDismissed = useChainStore((state) => state.sepoliaTutorialDismissed);
+  const sepoliaTutorialProgress = useChainStore((state) => state.sepoliaTutorialProgress);
+
+  const effectiveTutorialDismissed =
+    chainMode === 'sepolia' ? sepoliaTutorialDismissed : tutorialDismissed;
+  const effectiveTutorialProgress =
+    chainMode === 'sepolia' ? sepoliaTutorialProgress : tutorialProgress;
+
   const [isRewardsOpen, setIsRewardsOpen] = useState<boolean>(false);
 
   // Desktop active views
@@ -95,7 +106,10 @@ export default function Dashboard() {
   const totalBadges = Object.keys(badges).length;
   const totalPacks = Object.values(unopenedPacks).reduce((sum, count) => sum + count, 0);
 
-  const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
+  const activeTutorialStep = getActiveTutorialStep(
+    effectiveTutorialDismissed,
+    effectiveTutorialProgress
+  );
   const hasForgeCandidate = useMemo(
     () => findCleanInventoryCandidate(badges) !== null,
     [badges]
@@ -127,9 +141,15 @@ export default function Dashboard() {
 
   // Total unclaimed rewards for MobileBottomNav badge
   const totalUnclaimedRewards = useMemo(() => {
+    if (chainMode === 'sepolia' && !starknetAddress) {
+      return 0;
+    }
+
     const unclaimedQuests =
-      dailyQuests.filter((q) => q.isCompleted && !q.isClaimed).length +
-      weeklyQuests.filter((q) => q.isCompleted && !q.isClaimed).length;
+      chainMode === 'sepolia'
+        ? 0
+        : dailyQuests.filter((q) => q.isCompleted && !q.isClaimed).length +
+          weeklyQuests.filter((q) => q.isCompleted && !q.isClaimed).length;
     const unclaimedFaucet = isDailyFaucetClaimed ? 0 : 1;
     const currentProgressDay = Math.min(40, currentDay);
     const claimedSet = new Set(claimedCalendarDays);
@@ -138,7 +158,7 @@ export default function Dashboard() {
     ).length;
 
     return unclaimedQuests + unclaimedFaucet + unclaimedCalendar;
-  }, [dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, currentDay]);
+  }, [chainMode, starknetAddress, dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, currentDay]);
 
   // Clear pending Showcase & Forge selections whenever switching workbenches
   const clearAllSelections = () => {
@@ -365,7 +385,7 @@ export default function Dashboard() {
         {/* 2. Main Workspace: Viewport-clamped on desktop so Left Inventory & Right Action Hub stay locked in height */}
         <div
           className={`w-full flex flex-col lg:grid lg:grid-cols-12 gap-6 lg:gap-8 relative items-stretch lg:max-h-[960px] my-auto ${
-            tutorialDismissed
+            effectiveTutorialDismissed
               ? 'lg:h-[calc(100vh-145px)] lg:min-h-[640px]'
               : 'lg:h-[calc(100vh-212px)] lg:min-h-[580px]'
           }`}

@@ -29,12 +29,13 @@ const envContractAddress =
 
 export const STARKNET_CONFIG = {
   network: deployment.network || 'SN_SEPOLIA',
-  rpcUrl: envRpcUrl || deployment.rpcUrl || 'https://starknet-sepolia-rpc.publicnode.com',
+  rpcUrl: envRpcUrl || deployment.rpcUrl || 'https://starknet-sepolia.drpc.org',
   contractAddress: envContractAddress || deployment.contractAddress || '',
   ozAccountClassHash:
     deployment.ozAccountClassHash ||
     '0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564',
   deployerAddress: deployment.deployerAddress || '',
+  seasonStartTimestamp: deployment.seasonStartTimestamp || 0,
   eligibilityMerkleRoot: deployment.eligibilityMerkleRoot || '',
   STRK_TOKEN_ADDRESS: '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d',
   VOYAGER_BASE_URL: 'https://sepolia.voyager.online',

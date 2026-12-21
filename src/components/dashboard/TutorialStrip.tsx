@@ -10,6 +10,7 @@ import {
   type TutorialProgress,
   type TutorialStepId,
 } from '@/store/useShowcaseStore';
+import { useChainStore } from '@/store/useChainStore';
 import { findCleanInventoryCandidate } from '@/lib/forgeHeuristics';
 import { formatBadgeProjectName } from '@/lib/badgeVectors';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
@@ -48,18 +49,29 @@ export default function TutorialStrip({
   const badges = useShowcaseStore((state) => state.badges);
   const inkBalance = useShowcaseStore((state) => state.inkBalance);
 
+  const chainMode = useChainStore((state) => state.mode);
+  const isSessionDeployed = useChainStore((state) => state.isSessionDeployed);
+  const sepoliaTutorialDismissed = useChainStore((state) => state.sepoliaTutorialDismissed);
+  const sepoliaTutorialProgress = useChainStore((state) => state.sepoliaTutorialProgress);
+  const dismissSepoliaTutorial = useChainStore((state) => state.dismissSepoliaTutorial);
+  const isSepoliaMode = chainMode === 'sepolia';
+
+  const effectiveDismissed = isSepoliaMode ? sepoliaTutorialDismissed : tutorialDismissed;
+  const effectiveProgress = isSepoliaMode ? sepoliaTutorialProgress : tutorialProgress;
+  const effectiveDismiss = isSepoliaMode ? dismissSepoliaTutorial : dismissTutorial;
+
   const hasForgeCandidate = useMemo(
     () => findCleanInventoryCandidate(badges) !== null,
     [badges]
   );
 
-  if (tutorialDismissed) {
+  if (effectiveDismissed) {
     return null;
   }
 
   const progress: TutorialProgress = {
     ...DEFAULT_TUTORIAL_PROGRESS,
-    ...tutorialProgress,
+    ...effectiveProgress,
   };
 
   const activeIndex = TUTORIAL_STEP_ORDER.findIndex((key) => !progress[key]);
@@ -77,21 +89,34 @@ export default function TutorialStrip({
               Tutorial Complete
             </span>
             <span className="text-[11px] sm:text-xs text-neutral-300 tracking-normal leading-snug">
-              You&apos;ve mastered the core loop — claim your bonus INK to keep collecting and building synergies!
+              {isSepoliaMode
+                ? "You've completed the full onchain loop on Starknet Sepolia!"
+                : "You've mastered the core loop — claim your bonus INK to keep collecting and building synergies!"}
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 justify-end">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => claimTutorialCompletion()}
-            className={`h-8 px-3.5 rounded-lg text-xs font-semibold tracking-normal cursor-pointer active:scale-95 transition-all inline-flex items-center gap-1 ${CONTROL_THEMES.ctaGlossyEmerald} ${CONTROL_THEMES.tutorialHighlight}`}
-          >
-            <span>Claim +{TUTORIAL_REWARDS.completion}</span>
-            <InkDrop className="text-white fill-white/30" />
-          </Button>
+          {isSepoliaMode ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={dismissSepoliaTutorial}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold tracking-normal cursor-pointer active:scale-95 transition-all inline-flex items-center gap-1 ${CONTROL_THEMES.ctaGlossyEmerald}`}
+            >
+              <span>Done</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => claimTutorialCompletion()}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold tracking-normal cursor-pointer active:scale-95 transition-all inline-flex items-center gap-1 ${CONTROL_THEMES.ctaGlossyEmerald} ${CONTROL_THEMES.tutorialHighlight}`}
+            >
+              <span>Claim +{TUTORIAL_REWARDS.completion}</span>
+              <InkDrop className="text-white fill-white/30" />
+            </Button>
+          )}
         </div>
       </aside>
     );
@@ -101,12 +126,20 @@ export default function TutorialStrip({
     ? formatBadgeProjectName(tutorialStarterProject)
     : null;
 
+  const sepoliaGuideChip = <>Sepolia Guide</>;
+
   const stepById: Record<TutorialStepId, TutorialStepSpec> = {
     claimedInk: {
       id: 'claimedInk',
       title: 'Claim Starting INK',
-      description: 'Open Rewards to claim your Daily Faucet & Day 1 Calendar gift.',
-      rewardBadge: (
+      description: isSepoliaMode
+        ? isSessionDeployed
+          ? 'Open Rewards to claim your onchain Daily Faucet & Day 1 Calendar gift.'
+          : 'Connect & deploy your Sepolia session wallet in the top bar, then claim your Daily Faucet in Rewards.'
+        : 'Open Rewards to claim your Daily Faucet & Day 1 Calendar gift.',
+      rewardBadge: isSepoliaMode ? (
+        sepoliaGuideChip
+      ) : (
         <>
           +{TUTORIAL_REWARDS.claimedInk} <InkDrop />
         </>
@@ -118,7 +151,9 @@ export default function TutorialStrip({
       id: 'boughtPack',
       title: 'Buy an Explorer Pack',
       description: 'Head to Packs and buy an Explorer Pack (150 INK) for your first 5 badges.',
-      rewardBadge: (
+      rewardBadge: isSepoliaMode ? (
+        sepoliaGuideChip
+      ) : (
         <>
           +{TUTORIAL_REWARDS.boughtPack} <InkDrop />
         </>
@@ -130,7 +165,9 @@ export default function TutorialStrip({
       id: 'openedPack',
       title: 'Unseal Your Pack',
       description: 'Switch to Open Packs and rip open your pack to reveal 5 Loot badges.',
-      rewardBadge: (
+      rewardBadge: isSepoliaMode ? (
+        sepoliaGuideChip
+      ) : (
         <>
           +{TUTORIAL_REWARDS.openedPack} <InkDrop /> + Forge Kit
         </>
@@ -141,13 +178,18 @@ export default function TutorialStrip({
     forgedBadge: {
       id: 'forgedBadge',
       title: 'Forge a Higher Tier',
-      description:
-        starterProjectLabel && hasForgeCandidate
+      description: isSepoliaMode
+        ? hasForgeCandidate
+          ? 'Combine 3 same-tier badges in The Forge (try Autofill) to craft a rarer tier onchain.'
+          : 'Combine 3 same-tier badges in The Forge — grab another pack if you need a matching trio.'
+        : starterProjectLabel && hasForgeCandidate
           ? `Starter Kit added (2× T5 ${starterProjectLabel} + Wildcard) — tap Autofill to craft a T4.`
           : hasForgeCandidate
             ? 'Combine 3 same-tier badges in The Forge (try Autofill) to craft a rarer tier.'
             : 'Combine 3 same-tier badges in The Forge — grab another pack if you need a matching trio.',
-      rewardBadge: (
+      rewardBadge: isSepoliaMode ? (
+        sepoliaGuideChip
+      ) : (
         <>
           +{TUTORIAL_REWARDS.forgedBadge} <InkDrop />
         </>
@@ -158,9 +200,12 @@ export default function TutorialStrip({
     inscribedBadge: {
       id: 'inscribedBadge',
       title: 'Inscribe in Your Showcase',
-      description:
-        'Tap an empty Showcase slot and pick your new T4 badge for daily passive INK (+synergies).',
-      rewardBadge: (
+      description: isSepoliaMode
+        ? 'Tap an empty Showcase slot and pick a badge to inscribe onchain for daily passive INK.'
+        : 'Tap an empty Showcase slot and pick your new T4 badge for daily passive INK (+synergies).',
+      rewardBadge: isSepoliaMode ? (
+        sepoliaGuideChip
+      ) : (
         <>
           +{TUTORIAL_REWARDS.inscribedBadge} <InkDrop />
         </>
@@ -228,7 +273,7 @@ export default function TutorialStrip({
 
         <button
           type="button"
-          onClick={dismissTutorial}
+          onClick={effectiveDismiss}
           className="h-8 px-2.5 rounded-lg text-[11px] font-medium tracking-normal text-neutral-400 hover:text-ivory hover:bg-obsidian-800/70 transition-colors cursor-pointer"
         >
           Skip

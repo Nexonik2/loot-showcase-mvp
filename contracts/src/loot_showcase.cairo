@@ -68,6 +68,9 @@ pub trait ILootShowcase<TContractState> {
 
     // Owner Admin
     fn set_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
+
+    // TESTNET-ONLY: remove before mainnet
+    fn testnet_advance_days(ref self: TContractState, days: u8);
 }
 
 #[starknet::contract]
@@ -112,6 +115,7 @@ pub mod LootShowcase {
         operator_approvals: Map<(ContractAddress, ContractAddress), bool>,
         claimed_evm_addresses: Map<EthAddress, bool>,
         showcase_transferred_owner: Map<u256, ContractAddress>,
+        player_day_offsets: Map<ContractAddress, u16>,
     }
 
     #[event]
@@ -127,6 +131,7 @@ pub mod LootShowcase {
         BadgeTransferSingle: BadgeTransferSingle,
         ApprovalForAll: ApprovalForAll,
         ShowcaseTransferred: ShowcaseTransferred,
+        TestnetDaysAdvanced: TestnetDaysAdvanced,
     }
 
     #[derive(Drop, starknet::Event)]
@@ -223,6 +228,14 @@ pub mod LootShowcase {
         pub token_id: u256,
     }
 
+    #[derive(Drop, starknet::Event)]
+    pub struct TestnetDaysAdvanced {
+        #[key]
+        pub player: ContractAddress,
+        pub days_added: u8,
+        pub total_offset: u16,
+    }
+
     #[constructor]
     fn constructor(
         ref self: ContractState,
@@ -238,14 +251,34 @@ pub mod LootShowcase {
 
     #[generate_trait]
     impl InternalImpl of InternalTrait {
-        fn assert_season_active(self: @ContractState) {
-            let now = get_block_timestamp();
-            assert!(now >= self.season_start_timestamp.read(), "Season has not started");
-            assert!(now < self.season_end_timestamp.read(), "Season frozen at Day 50");
+        fn effective_timestamp_for(self: @ContractState, player: ContractAddress) -> u64 {
+            let offset_days: u64 = self.player_day_offsets.read(player).into();
+            get_block_timestamp() + offset_days * SECONDS_PER_DAY
+        }
+
+        fn assert_season_active_for(self: @ContractState, player: ContractAddress) {
+            let now = self.effective_timestamp_for(player);
+            assert(now >= self.season_start_timestamp.read(), 'Season has not started');
+            assert(now < self.season_end_timestamp.read(), 'Season frozen at Day 50');
         }
 
         fn current_season_day(self: @ContractState) -> u8 {
             let now = get_block_timestamp();
+            let start = self.season_start_timestamp.read();
+            if now < start {
+                return 0;
+            }
+            let day_idx = (now - start) / SECONDS_PER_DAY + 1;
+            let season_max: u64 = SEASON_DAYS.into();
+            if day_idx >= season_max {
+                SEASON_DAYS
+            } else {
+                day_idx.try_into().unwrap()
+            }
+        }
+
+        fn current_season_day_for(self: @ContractState, player: ContractAddress) -> u8 {
+            let now = self.effective_timestamp_for(player);
             let start = self.season_start_timestamp.read();
             if now < start {
                 return 0;
@@ -301,7 +334,7 @@ pub mod LootShowcase {
             ref self: ContractState, player: ContractAddress, badge_id: u16, delta: u32,
         ) {
             let cur = self.badge_balances.read((player, badge_id));
-            assert!(cur >= delta, "Insufficient badge balance");
+            assert(cur >= delta, 'Insufficient badge balance');
             self.badge_balances.write((player, badge_id), cur - delta);
         }
 
@@ -355,7 +388,7 @@ pub mod LootShowcase {
                 showcase,
                 pack_stash,
                 daily_showcase_yield,
-                current_season_day: self.current_season_day(),
+                current_season_day: self.current_season_day_for(player),
                 showcase_owner: self.effective_showcase_owner(token_id),
             }
         }
@@ -379,14 +412,14 @@ pub mod LootShowcase {
 
         fn balance_of(self: @ContractState, account: ContractAddress, id: u256) -> u256 {
             let badge_id: u16 = id.try_into().expect('Invalid badge id');
-            assert!(badge_id < NUM_BADGE_IDS, "Invalid badge id");
+            assert(badge_id < NUM_BADGE_IDS, 'Invalid badge id');
             self.badge_balances.read((account, badge_id)).into()
         }
 
         fn balance_of_batch(
             self: @ContractState, accounts: Span<ContractAddress>, ids: Span<u256>,
         ) -> Array<u256> {
-            assert!(accounts.len() == ids.len(), "Length mismatch");
+            assert(accounts.len() == ids.len(), 'Length mismatch');
             let mut out: Array<u256> = array![];
             let mut i: usize = 0;
             while i < accounts.len() {
@@ -406,7 +439,7 @@ pub mod LootShowcase {
             ref self: ContractState, operator: ContractAddress, approved: bool,
         ) {
             let caller = get_caller_address();
-            assert!(caller != operator, "Cannot approve self");
+            assert(caller != operator, 'Cannot approve self');
             self.operator_approvals.write((caller, operator), approved);
             self.emit(ApprovalForAll { owner: caller, operator, approved });
         }
@@ -420,13 +453,13 @@ pub mod LootShowcase {
             data: Span<felt252>,
         ) {
             let _ = data;
-            assert!(!to.is_zero(), "Transfer to zero address");
+            assert(!to.is_zero(), 'Transfer to zero address');
             let caller = get_caller_address();
-            assert!(
-                caller == from || self.operator_approvals.read((from, caller)), "Not authorized",
+            assert(
+                caller == from || self.operator_approvals.read((from, caller)), 'Not authorized',
             );
             let badge_id: u16 = id.try_into().expect('Invalid badge id');
-            assert!(badge_id < NUM_BADGE_IDS, "Invalid badge id");
+            assert(badge_id < NUM_BADGE_IDS, 'Invalid badge id');
             let amount: u32 = value.try_into().expect('Amount overflow');
             self.sub_badge_balance(from, badge_id, amount);
             self.add_badge_balance(to, badge_id, amount);
@@ -438,14 +471,16 @@ pub mod LootShowcase {
         }
 
         fn transfer_showcase(ref self: ContractState, to: ContractAddress, token_id: u256) {
-            assert!(!to.is_zero(), "Transfer to zero address");
-            assert!(
-                get_block_timestamp() >= self.season_end_timestamp.read(),
-                "Showcase soulbound until Day 50",
-            );
+            assert(!to.is_zero(), 'Transfer to zero address');
             let current_owner = self.effective_showcase_owner(token_id);
-            assert!(!current_owner.is_zero(), "Showcase does not exist");
-            assert!(get_caller_address() == current_owner, "Caller not Showcase owner");
+            let eff_now = if !current_owner.is_zero() {
+                self.effective_timestamp_for(current_owner)
+            } else {
+                get_block_timestamp()
+            };
+            assert(eff_now >= self.season_end_timestamp.read(), 'Showcase soulbound until Day 50');
+            assert(!current_owner.is_zero(), 'Showcase does not exist');
+            assert(get_caller_address() == current_owner, 'Caller not Showcase owner');
             self.showcase_transferred_owner.write(token_id, to);
             self.emit(ShowcaseTransferred { from: current_owner, to, token_id });
         }
@@ -463,12 +498,12 @@ pub mod LootShowcase {
             starter_deg: u32,
             merkle_proof: Span<felt252>,
         ) {
-            self.assert_season_active();
             let player = get_caller_address();
+            self.assert_season_active_for(player);
             let mut state = self.player_states.read(player);
-            assert!(!state.aligned, "Player already aligned");
-            assert!(!self.claimed_evm_addresses.read(evm_address), "EVM wallet already claimed");
-            assert!(mult_bps >= 10000 && mult_bps <= 25000, "Invalid holder multiplier");
+            assert(!state.aligned, 'Player already aligned');
+            assert(!self.claimed_evm_addresses.read(evm_address), 'EVM wallet already claimed');
+            assert(mult_bps >= 10000 && mult_bps <= 25000, 'Invalid holder multiplier');
 
             verify_evm_alignment_signature(evm_address, player, sig_r, sig_s, y_parity);
 
@@ -476,7 +511,7 @@ pub mod LootShowcase {
                 evm_address, mult_bps, starter_ink, starter_exp, starter_adv, starter_deg,
             );
             let root = self.eligibility_merkle_root.read();
-            assert!(verify_poseidon_merkle_proof(leaf, merkle_proof, root), "Invalid Merkle proof");
+            assert(verify_poseidon_merkle_proof(leaf, merkle_proof, root), 'Invalid Merkle proof');
 
             self.claimed_evm_addresses.write(evm_address, true);
 
@@ -503,13 +538,13 @@ pub mod LootShowcase {
         }
 
         fn claim_daily_faucet(ref self: ContractState) -> u64 {
-            self.assert_season_active();
-            let day = self.current_season_day();
-            assert!(day >= 1, "Season not started");
-
             let player = get_caller_address();
+            self.assert_season_active_for(player);
+            let day = self.current_season_day_for(player);
+            assert(day >= 1, 'Season not started');
+
             let mut state = self.player_states.read(player);
-            assert!(state.last_claim_day < day, "Already claimed today");
+            assert(state.last_claim_day < day, 'Already claimed today');
 
             let next_streak: u8 = if state.current_streak >= 7 {
                 1
@@ -541,15 +576,15 @@ pub mod LootShowcase {
         }
 
         fn claim_calendar_day(ref self: ContractState, day: u8) {
-            self.assert_season_active();
-            let cur_day = self.current_season_day();
-            assert!(day >= 1 && day <= CALENDAR_DAYS, "Invalid calendar day");
-            assert!(day <= cur_day, "Calendar day locked");
-
             let player = get_caller_address();
+            self.assert_season_active_for(player);
+            let cur_day = self.current_season_day_for(player);
+            assert(day >= 1 && day <= CALENDAR_DAYS, 'Invalid calendar day');
+            assert(day <= cur_day, 'Calendar day locked');
+
             let mut state = self.player_states.read(player);
             let bit = self.pow2_u64(day - 1);
-            assert!((state.calendar_claimed_mask & bit) == 0, "Already claimed calendar day");
+            assert((state.calendar_claimed_mask & bit) == 0, 'Already claimed calendar day');
 
             if day == 3 || day == 9 || day == 15 || day == 21 || day == 27 {
                 state.calendar_boost_pct += 5;
@@ -591,13 +626,13 @@ pub mod LootShowcase {
         }
 
         fn buy_packs(ref self: ContractState, pack_type: u8, count: u32) {
-            self.assert_season_active();
-            assert!(count > 0 && count <= MAX_BATCH_SIZE, "Invalid pack count");
+            let player = get_caller_address();
+            self.assert_season_active_for(player);
+            assert(count > 0 && count <= MAX_BATCH_SIZE, 'Invalid pack count');
 
             let total_cost = get_pack_cost(pack_type) * count.into();
-            let player = get_caller_address();
             let mut state = self.player_states.read(player);
-            assert!(state.ink_balance >= total_cost, "Insufficient INK");
+            assert(state.ink_balance >= total_cost, 'Insufficient INK');
 
             state.ink_balance -= total_cost;
             state.showcase_minted = true;
@@ -611,7 +646,7 @@ pub mod LootShowcase {
             } else if pack_type == PACK_DEGEN {
                 stash.degen_packs += count;
             } else {
-                panic!("Invalid pack type")
+                core::panic_with_felt252('Invalid pack type')
             }
             self.pack_stashes.write(player, stash);
 
@@ -621,34 +656,34 @@ pub mod LootShowcase {
         fn open_packs_batch(
             ref self: ContractState, pack_type: u8, count: u32, bias: u8,
         ) -> Array<u16> {
-            self.assert_season_active();
-            assert!(count > 0 && count <= MAX_BATCH_SIZE, "Invalid batch size");
+            let player = get_caller_address();
+            self.assert_season_active_for(player);
+            assert(count > 0 && count <= MAX_BATCH_SIZE, 'Invalid batch size');
             validate_pack_bias(pack_type, bias);
 
-            let player = get_caller_address();
             let player_felt: felt252 = player.into();
             let mut stash = self.pack_stashes.read(player);
 
             let base_nonce: u32 = if pack_type == PACK_EXPLORER {
-                assert!(stash.explorer_packs >= count, "Insufficient Explorer packs");
+                assert(stash.explorer_packs >= count, 'Insufficient Explorer packs');
                 let n = stash.explorer_nonce;
                 stash.explorer_packs -= count;
                 stash.explorer_nonce += count;
                 n
             } else if pack_type == PACK_ADVENTURER {
-                assert!(stash.adventurer_packs >= count, "Insufficient Adventurer packs");
+                assert(stash.adventurer_packs >= count, 'Insufficient Adventurer packs');
                 let n = stash.adventurer_nonce;
                 stash.adventurer_packs -= count;
                 stash.adventurer_nonce += count;
                 n
             } else if pack_type == PACK_DEGEN {
-                assert!(stash.degen_packs >= count, "Insufficient Degen packs");
+                assert(stash.degen_packs >= count, 'Insufficient Degen packs');
                 let n = stash.degen_nonce;
                 stash.degen_packs -= count;
                 stash.degen_nonce += count;
                 n
             } else {
-                panic!("Invalid pack type")
+                core::panic_with_felt252('Invalid pack type')
             };
             self.pack_stashes.write(player, stash);
 
@@ -690,15 +725,15 @@ pub mod LootShowcase {
         }
 
         fn forge_badges(ref self: ContractState, b1: u16, b2: u16, b3: u16) -> u16 {
-            self.assert_season_active();
             let player = get_caller_address();
+            self.assert_season_active_for(player);
             let player_felt: felt252 = player.into();
             let mut state = self.player_states.read(player);
             let nonce = self.forge_nonces.read(player);
             let entropy = self.tx_entropy(nonce.into());
 
             let res = resolve_forge_recipe(b1, b2, b3, entropy, player_felt, nonce);
-            assert!(state.ink_balance >= res.ink_cost, "Insufficient INK");
+            assert(state.ink_balance >= res.ink_cost, 'Insufficient INK');
             state.ink_balance -= res.ink_cost;
             self.player_states.write(player, state);
 
@@ -721,10 +756,10 @@ pub mod LootShowcase {
         }
 
         fn forge_batch(ref self: ContractState, recipes: Span<(u16, u16, u16)>) -> Array<u16> {
-            self.assert_season_active();
-            assert!(recipes.len() > 0 && recipes.len() <= MAX_BATCH_SIZE, "Invalid batch size");
-
             let player = get_caller_address();
+            self.assert_season_active_for(player);
+            assert(recipes.len() > 0 && recipes.len() <= MAX_BATCH_SIZE, 'Invalid batch size');
+
             let player_felt: felt252 = player.into();
             let mut state = self.player_states.read(player);
             let mut nonce = self.forge_nonces.read(player);
@@ -735,7 +770,7 @@ pub mod LootShowcase {
             while i < recipes.len() {
                 let (b1, b2, b3) = *recipes.at(i);
                 let res = resolve_forge_recipe(b1, b2, b3, entropy, player_felt, nonce);
-                assert!(state.ink_balance >= res.ink_cost, "Insufficient INK");
+                assert(state.ink_balance >= res.ink_cost, 'Insufficient INK');
                 state.ink_balance -= res.ink_cost;
 
                 self.burn_three_badges(player, b1, b2, b3);
@@ -763,14 +798,14 @@ pub mod LootShowcase {
         }
 
         fn inscribe_slot(ref self: ContractState, slot_id: u8, badge_id: u16) {
-            self.assert_season_active();
-            assert!(!is_wildcard_id(badge_id), "Wildcards cannot inscribe");
+            let player = get_caller_address();
+            self.assert_season_active_for(player);
+            assert(!is_wildcard_id(badge_id), 'Wildcards cannot inscribe');
             let (tier, project, shape) = decode_badge_id(badge_id);
             let cost = get_inscribe_cost(tier);
 
-            let player = get_caller_address();
             let mut state = self.player_states.read(player);
-            assert!(state.ink_balance >= cost, "Insufficient INK");
+            assert(state.ink_balance >= cost, 'Insufficient INK');
             state.ink_balance -= cost;
             state.showcase_minted = true;
             self.player_states.write(player, state);
@@ -785,8 +820,18 @@ pub mod LootShowcase {
         }
 
         fn set_eligibility_merkle_root(ref self: ContractState, new_root: felt252) {
-            assert!(get_caller_address() == self.owner.read(), "Only owner");
+            assert(get_caller_address() == self.owner.read(), 'Only owner');
             self.eligibility_merkle_root.write(new_root);
+        }
+
+        fn testnet_advance_days(ref self: ContractState, days: u8) {
+            assert(days >= 1 && days <= SEASON_DAYS, 'Invalid day advance');
+            let player = get_caller_address();
+            let cur = self.player_day_offsets.read(player);
+            let next: u16 = cur + days.into();
+            assert(next <= 365, 'Day offset limit reached');
+            self.player_day_offsets.write(player, next);
+            self.emit(TestnetDaysAdvanced { player, days_added: days, total_offset: next });
         }
     }
 }
