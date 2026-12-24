@@ -14,12 +14,18 @@ use loot_showcase::types::{
     combine_holder_mult_bps, decode_badge_id, empty_showcase_grid, encode_badge_id,
     is_wildcard_id,
 };
+use snforge_std::signature::secp256k1_curve::{
+    Secp256k1CurveKeyPairImpl, Secp256k1CurveSignerImpl,
+};
+use snforge_std::signature::SignerTrait;
 use snforge_std::{
     CheatSpan, ContractClassTrait, DeclareResultTrait, cheat_block_timestamp, cheat_caller_address,
     declare,
 };
 use starknet::ContractAddress;
 use starknet::eth_address::EthAddress;
+use starknet::eth_signature::is_eth_signature_valid;
+use starknet::secp256_trait::Signature;
 
 const SEASON_START: u64 = 1_700_000_000;
 
@@ -118,12 +124,35 @@ fn deploy_mock_src6() -> (ContractAddress, IMockSrc6AdminDispatcher) {
     (contract_address, IMockSrc6AdminDispatcher { contract_address })
 }
 
+const WHALE_PRIV_KEY: u256 = 0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef;
+const SECP_N: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+
+fn sign_whale_eip191(
+    player: ContractAddress, contract: ContractAddress, chain_id: felt252,
+) -> (u256, u256, bool) {
+    let kp = Secp256k1CurveKeyPairImpl::from_secret_key(WHALE_PRIV_KEY);
+    let msg_hash = compute_alignment_msg_hash(player, contract, chain_id);
+    let (r, s0) = kp.sign(msg_hash).unwrap();
+    let s = if s0 > SECP_N / 2 {
+        SECP_N - s0
+    } else {
+        s0
+    };
+    let y_parity = !is_eth_signature_valid(msg_hash, Signature { r, s, y_parity: false }, test_evm_addr())
+        .is_ok();
+    (r, s, y_parity)
+}
+
 fn align_test_whale(dispatcher: ILootShowcaseDispatcher) {
-    let sig_r: u256 = 0x49031d7529439862e15b5263055f6a2ab0c6a74fadc7862ccb88a660d7e91926;
-    let sig_s: u256 = 0x44c1d97cb7a29091f9a935d277db9596732b2cb22f907ce3789f6ae7ef1b35b1;
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let (sig_r, sig_s, y_parity) = sign_whale_eip191(
+        player_a(), dispatcher.contract_address, chain_id,
+    );
     let proof: Array<felt252> = array![0x999999];
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    dispatcher.align_evm_wallet(test_evm_addr(), sig_r, sig_s, true, 25000, 600, 1, 1, 1, proof.span());
+    dispatcher.align_evm_wallet(
+        test_evm_addr(), sig_r, sig_s, y_parity, 25000, 600, 1, 1, 1, proof.span(),
+    );
 }
 
 #[test]
@@ -543,8 +572,13 @@ fn test_forge_unit_all_three_recipes_directly() {
 
 #[test]
 fn test_evm_alignment_secp256k1_and_merkle() {
-    let expected_hash: u256 = 0x61ae20433afe98ea8af9e0112fede6d357ec2cdfd978a9dd3a42b7b2e0afd1ca;
-    assert!(compute_alignment_msg_hash(player_a()) == expected_hash, "EIP-191 hash mismatch");
+    let sepolia_contract: ContractAddress =
+        0x045f60fab9d6885422ea8944eeca5ece4f13e56394cb168ce8e7001bf29920b9.try_into().unwrap();
+    let expected_hash: u256 = 0x5e42fcb36c48e1b164e632b3daa00587788735a4394d2643c2ff0849bbc92cc3;
+    assert!(
+        compute_alignment_msg_hash(player_a(), sepolia_contract, 'SN_SEPOLIA') == expected_hash,
+        "EIP-191 v2 hash mismatch vs TypeScript",
+    );
 
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
@@ -569,11 +603,13 @@ fn test_evm_alignment_rejects_sybil_replay() {
     align_test_whale(dispatcher);
 
     // Player B attempts to reuse the same EVM address
-    let sig_r: u256 = 0x49031d7529439862e15b5263055f6a2ab0c6a74fadc7862ccb88a660d7e91926;
-    let sig_s: u256 = 0x44c1d97cb7a29091f9a935d277db9596732b2cb22f907ce3789f6ae7ef1b35b1;
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let (sig_r, sig_s, y_parity) = sign_whale_eip191(
+        player_b(), dispatcher.contract_address, chain_id,
+    );
     cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
     dispatcher.align_evm_wallet(
-        test_evm_addr(), sig_r, sig_s, true, 25000, 600, 1, 1, 1, array![0x999999].span(),
+        test_evm_addr(), sig_r, sig_s, y_parity, 25000, 600, 1, 1, 1, array![0x999999].span(),
     );
 }
 
@@ -599,13 +635,15 @@ fn test_day_50_freeze_and_showcase_unlock() {
         let f: felt252 = player_a().into();
         f.into()
     };
-    assert!(dispatcher.owner_of_showcase(token_id) == player_a(), "Initial owner mismatch");
+    assert!(dispatcher.owner_of_showcase(token_id) == 0.try_into().unwrap(), "Should not be implicitly minted");
 
-    // Warp past Day 50 freeze
+    // Warp past Day 50 freeze -> mint_showcase() explicitly mints & unlocks transfer
     cheat_block_timestamp(
         dispatcher.contract_address, SEASON_START + SEASON_DURATION_SECS + 1, CheatSpan::Indefinite,
     );
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(3));
+    dispatcher.mint_showcase();
+    assert!(dispatcher.owner_of_showcase(token_id) == player_a(), "Minted owner mismatch");
     dispatcher.transfer_showcase(player_b(), token_id);
     assert!(dispatcher.owner_of_showcase(token_id) == player_b(), "Day 50 Showcase transfer failed");
 }
@@ -622,16 +660,12 @@ fn test_day_50_blocks_gameplay() {
 }
 
 #[test]
-#[should_panic(expected: ('Showcase soulbound until Day 50',))]
+#[should_panic(expected: ('Mint locked until Day 50',))]
 fn test_showcase_soulbound_before_day_50() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
-    let token_id: u256 = {
-        let f: felt252 = player_a().into();
-        f.into()
-    };
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    dispatcher.transfer_showcase(player_b(), token_id);
+    dispatcher.mint_showcase();
 }
 
 #[test]
@@ -660,8 +694,9 @@ fn test_testnet_advance_days_day50_unlock() {
         f.into()
     };
 
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(3));
     dispatcher.testnet_advance_days(50);
+    dispatcher.mint_showcase();
     dispatcher.transfer_showcase(player_b(), token_id);
     assert!(dispatcher.owner_of_showcase(token_id) == player_b(), "Expected unlocked transfer");
 

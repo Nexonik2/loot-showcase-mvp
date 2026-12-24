@@ -1,0 +1,1875 @@
+// =====================================================================================
+// LootShowcase — Adversarial, Exploit-PoC & Fuzz Suite
+// -------------------------------------------------------------------------------------
+// Test-name prefixes / markers:
+//   exploit_poc_*  [EXPLOIT-POC]  PASSES WHILE THE VULNERABILITY EXISTS. Each asserts the
+//                                 buggy outcome. After the fix lands, the test will fail and
+//                                 must be inverted into a regression test.
+//   info_*         [INFO]         Documents current design-level / non-exploitable behavior
+//                                 (centralisation, testnet-only helpers, interop gaps).
+//   adv_* / fuzz_* (defense)      Defense HOLDS. Must remain green.
+// See: AUDIT report (artifact) for severity ranking & remediation.
+// =====================================================================================
+
+use core::poseidon::poseidon_hash_span;
+use loot_showcase::alignment::{
+    ISRC6, compute_alignment_msg_hash, compute_eligibility_leaf,
+    compute_starknet_alignment_msg_hash, compute_starknet_eligibility_leaf,
+    verify_poseidon_merkle_proof,
+};
+use loot_showcase::forge::resolve_forge_recipe;
+use loot_showcase::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id};
+use loot_showcase::loot_showcase::{
+    ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait, ILootShowcaseSafeDispatcher,
+    ILootShowcaseSafeDispatcherTrait,
+};
+use loot_showcase::types::{
+    NONE_BIAS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER, POST_SEASON_DURATION_SECS, PackStash,
+    PackStashStorePacking, PlayerState, PlayerStateStorePacking, SEASON_DURATION_SECS,
+    SECONDS_PER_DAY, ShowcaseGrid, ShowcaseGridStorePacking, ShowcaseSlot, WILDCARD_PROJECT,
+    WILDCARD_SHAPE, decode_badge_id, default_player_state, empty_showcase_grid, encode_badge_id,
+    get_forge_cost, get_pack_cost, is_wildcard_id,
+};
+use snforge_std::signature::secp256k1_curve::{
+    Secp256k1CurveKeyPairImpl, Secp256k1CurveSignerImpl,
+};
+use snforge_std::signature::SignerTrait;
+use snforge_std::{
+    CheatSpan, ContractClassTrait, DeclareResultTrait, cheat_chain_id, declare, load,
+    map_entry_address, start_cheat_block_timestamp, start_cheat_caller_address,
+    start_cheat_transaction_hash, stop_cheat_caller_address, store,
+};
+use starknet::ContractAddress;
+use starknet::eth_address::EthAddress;
+use starknet::eth_signature::{is_eth_signature_valid, public_key_point_to_eth_address};
+use starknet::secp256_trait::Signature;
+use starknet::secp256k1::Secp256k1Point;
+
+// -------------------------------------------------------------------------------------
+// Constants & fixtures
+// -------------------------------------------------------------------------------------
+const SEASON_START: u64 = 1_700_000_000;
+const SECP_N: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+
+// Known-good EIP-191 v2 key (derives EVM 0xfcad…377c), mirrors main suite fixture.
+const VEC_SK: u256 = 0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef;
+const VEC_SIBLING: felt252 = 0x999999;
+
+fn sign_vec_evm(
+    player: ContractAddress, contract: ContractAddress, chain_id: felt252,
+) -> (u256, u256, bool) {
+    let kp = Secp256k1CurveKeyPairImpl::from_secret_key(VEC_SK);
+    let msg = compute_alignment_msg_hash(player, contract, chain_id);
+    let (r, s0) = kp.sign(msg).unwrap();
+    let s = if s0 > SECP_N / 2 {
+        SECP_N - s0
+    } else {
+        s0
+    };
+    let y = !is_eth_signature_valid(msg, Signature { r, s, y_parity: false }, vec_evm()).is_ok();
+    (r, s, y)
+}
+
+// Badge ids used throughout (tier-1)*64 + project*4 + shape
+const T5_P0_S0: u16 = 256;
+const T5_P0_S1: u16 = 257;
+const T5_P1_S0: u16 = 260;
+const T4_P0_S0: u16 = 192;
+const T4_WILD: u16 = 323;
+const T5_WILD: u16 = 324;
+
+fn addr(x: felt252) -> ContractAddress {
+    x.try_into().unwrap()
+}
+fn owner() -> ContractAddress {
+    addr(0x111111)
+}
+fn alice() -> ContractAddress {
+    addr(0x123456) // bound to the EIP-191 vector
+}
+fn bob() -> ContractAddress {
+    addr(0x654321)
+}
+fn carol() -> ContractAddress {
+    addr(0xC4A01)
+}
+fn vec_evm() -> EthAddress {
+    let v: felt252 = 0xfcad0b19bb29d4674531d6f115237e16afce377c;
+    v.try_into().unwrap()
+}
+
+fn sorted_pair(a: felt252, b: felt252) -> felt252 {
+    let au: u256 = a.into();
+    let bu: u256 = b.into();
+    if au <= bu {
+        poseidon_hash_span(array![a, b].span())
+    } else {
+        poseidon_hash_span(array![b, a].span())
+    }
+}
+
+fn vec_evm_root() -> felt252 {
+    sorted_pair(compute_eligibility_leaf(vec_evm(), 25000, 600, 1, 1, 1), VEC_SIBLING)
+}
+
+fn deploy_with_roots(evm_root: felt252, sn_root: felt252) -> ContractAddress {
+    let class = declare("LootShowcase").unwrap().contract_class();
+    let calldata = array![owner().into(), SEASON_START.into(), evm_root, sn_root];
+    let (c, _) = class.deploy(@calldata).unwrap();
+    start_cheat_block_timestamp(c, SEASON_START + 100);
+    c
+}
+fn deploy_default() -> ContractAddress {
+    deploy_with_roots(vec_evm_root(), 0)
+}
+fn d(c: ContractAddress) -> ILootShowcaseDispatcher {
+    ILootShowcaseDispatcher { contract_address: c }
+}
+fn sd(c: ContractAddress) -> ILootShowcaseSafeDispatcher {
+    ILootShowcaseSafeDispatcher { contract_address: c }
+}
+fn set_day(c: ContractAddress, day: u64) {
+    start_cheat_block_timestamp(c, SEASON_START + (day - 1) * SECONDS_PER_DAY + 100);
+}
+
+// ---- Storage seeding via snforge `store` (bypasses gameplay to reach edge states fast) ----
+fn state_slot(p: ContractAddress) -> felt252 {
+    map_entry_address(selector!("player_states"), array![p.into()].span())
+}
+fn stash_slot(p: ContractAddress) -> felt252 {
+    map_entry_address(selector!("pack_stashes"), array![p.into()].span())
+}
+fn grid_slot(p: ContractAddress) -> felt252 {
+    map_entry_address(selector!("showcase_grids"), array![p.into()].span())
+}
+fn seed_badge(c: ContractAddress, p: ContractAddress, id: u16, amount: u32) {
+    let slot = map_entry_address(selector!("badge_balances"), array![p.into(), id.into()].span());
+    store(c, slot, array![amount.into()].span());
+}
+fn seed_ink(c: ContractAddress, p: ContractAddress, ink: u64) {
+    let mut st = default_player_state();
+    st.ink_balance = ink;
+    store(c, state_slot(p), array![PlayerStateStorePacking::pack(st)].span());
+}
+fn seed_stash(c: ContractAddress, p: ContractAddress, exp: u32, adv: u32, deg: u32) {
+    let st = PackStash {
+        explorer_packs: exp,
+        adventurer_packs: adv,
+        degen_packs: deg,
+        explorer_nonce: 0,
+        adventurer_nonce: 0,
+        degen_nonce: 0,
+    };
+    store(c, stash_slot(p), array![PackStashStorePacking::pack(st)].span());
+}
+fn raw(c: ContractAddress, slot: felt252) -> felt252 {
+    *load(c, slot, 1).at(0)
+}
+fn bal(c: ContractAddress, p: ContractAddress, id: u16) -> u256 {
+    d(c).balance_of(p, id.into())
+}
+fn ink_of(c: ContractAddress, p: ContractAddress) -> u64 {
+    d(c).get_player_snapshot(p).state.ink_balance
+}
+
+// ---- Revert assertion helpers (first panic felt is the original error) ----
+fn assert_err<T, +Drop<T>>(res: Result<T, Array<felt252>>, expected: felt252) {
+    match res {
+        Result::Ok(_) => core::panic_with_felt252('expected revert, got Ok'),
+        Result::Err(data) => {
+            assert(data.len() > 0, 'empty panic data');
+            assert(*data.at(0) == expected, *data.at(0));
+        },
+    }
+}
+fn assert_err_any<T, +Drop<T>>(res: Result<T, Array<felt252>>) {
+    match res {
+        Result::Ok(_) => core::panic_with_felt252('expected revert, got Ok'),
+        Result::Err(_) => {},
+    }
+}
+
+// =====================================================================================
+// Mock contracts
+// =====================================================================================
+
+// ---- 1. Configurable malicious / bogus SRC6 wallet ----
+#[starknet::interface]
+pub trait IBogusSrc6Admin<T> {
+    fn configure(ref self: T, ret: felt252, do_panic: bool, expected_hash: felt252);
+}
+
+#[starknet::contract]
+mod BogusSrc6 {
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+    use super::{IBogusSrc6Admin, ISRC6};
+
+    #[storage]
+    struct Storage {
+        ret: felt252,
+        do_panic: bool,
+        expected_hash: felt252,
+    }
+
+    #[abi(embed_v0)]
+    impl AdminImpl of IBogusSrc6Admin<ContractState> {
+        fn configure(ref self: ContractState, ret: felt252, do_panic: bool, expected_hash: felt252) {
+            self.ret.write(ret);
+            self.do_panic.write(do_panic);
+            self.expected_hash.write(expected_hash);
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl Src6Impl of ISRC6<ContractState> {
+        fn is_valid_signature(
+            self: @ContractState, hash: felt252, signature: Array<felt252>,
+        ) -> felt252 {
+            let _ = signature;
+            if self.do_panic.read() {
+                core::panic_with_felt252('MALICIOUS_SRC6_PANIC');
+            }
+            let expected = self.expected_hash.read();
+            if expected != 0 {
+                return if hash == expected {
+                    starknet::VALIDATED
+                } else {
+                    0
+                };
+            }
+            self.ret.read()
+        }
+    }
+}
+
+// ---- 2. Reentrant SRC6 wallet: re-enters LootShowcase (via attacker player) mid-verification ----
+#[starknet::interface]
+pub trait IReentrantWallet<T> {
+    // Same selector as ISRC6::is_valid_signature but with `ref self` (no static-call on Starknet).
+    fn is_valid_signature(ref self: T, hash: felt252, signature: Array<felt252>) -> felt252;
+    fn set_hook(ref self: T, hook: ContractAddress);
+    fn reentries(self: @T) -> u32;
+}
+
+#[starknet::interface]
+pub trait IAttackerPlayer<T> {
+    fn setup(
+        ref self: T,
+        target: ContractAddress,
+        wallet: ContractAddress,
+        mode: u8,
+        mult_bps: u16,
+        starter_ink: u64,
+        starter_adv: u32,
+    );
+    fn attack(ref self: T);
+    fn on_reenter(ref self: T);
+    fn claim_faucet(ref self: T) -> u64;
+}
+
+#[starknet::contract]
+mod ReentrantSrc6Wallet {
+    use starknet::ContractAddress;
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+    use super::{IAttackerPlayerDispatcher, IAttackerPlayerDispatcherTrait, IReentrantWallet};
+
+    #[storage]
+    struct Storage {
+        hook: ContractAddress,
+        reentries: u32,
+    }
+
+    #[abi(embed_v0)]
+    impl WalletImpl of IReentrantWallet<ContractState> {
+        fn is_valid_signature(
+            ref self: ContractState, hash: felt252, signature: Array<felt252>,
+        ) -> felt252 {
+            let _ = hash;
+            let _ = signature;
+            if self.reentries.read() == 0 {
+                self.reentries.write(1);
+                IAttackerPlayerDispatcher { contract_address: self.hook.read() }.on_reenter();
+            }
+            starknet::VALIDATED
+        }
+        fn set_hook(ref self: ContractState, hook: ContractAddress) {
+            self.hook.write(hook);
+        }
+        fn reentries(self: @ContractState) -> u32 {
+            self.reentries.read()
+        }
+    }
+}
+
+#[starknet::contract]
+mod AttackerPlayer {
+    use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
+    use loot_showcase::types::{PACK_ADVENTURER, PACK_EXPLORER};
+    use starknet::ContractAddress;
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+    use super::IAttackerPlayer;
+
+    #[storage]
+    struct Storage {
+        target: ContractAddress,
+        wallet: ContractAddress,
+        mode: u8,
+        mult_bps: u16,
+        starter_ink: u64,
+        starter_adv: u32,
+    }
+
+    #[generate_trait]
+    impl Internal of InternalTrait {
+        fn align(self: @ContractState) {
+            let empty: Array<felt252> = array![];
+            let proof: Array<felt252> = array![];
+            ILootShowcaseDispatcher { contract_address: self.target.read() }
+                .align_starknet_wallet(
+                    self.wallet.read(),
+                    empty.span(),
+                    self.mult_bps.read(),
+                    self.starter_ink.read(),
+                    0,
+                    self.starter_adv.read(),
+                    0,
+                    proof.span(),
+                );
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl AttackerImpl of IAttackerPlayer<ContractState> {
+        fn setup(
+            ref self: ContractState,
+            target: ContractAddress,
+            wallet: ContractAddress,
+            mode: u8,
+            mult_bps: u16,
+            starter_ink: u64,
+            starter_adv: u32,
+        ) {
+            self.target.write(target);
+            self.wallet.write(wallet);
+            self.mode.write(mode);
+            self.mult_bps.write(mult_bps);
+            self.starter_ink.write(starter_ink);
+            self.starter_adv.write(starter_adv);
+        }
+        fn attack(ref self: ContractState) {
+            self.align();
+        }
+        fn on_reenter(ref self: ContractState) {
+            let ls = ILootShowcaseDispatcher { contract_address: self.target.read() };
+            if self.mode.read() == 1 {
+                // Nested alignment (claimed flag not yet written) + spend the starter INK.
+                self.align();
+                ls.buy_packs(PACK_ADVENTURER, 1);
+            } else {
+                // Claim today's faucet + spend it; outer stale write resets last_claim_day & INK.
+                ls.claim_daily_faucet();
+                ls.buy_packs(PACK_EXPLORER, 1);
+            }
+        }
+        fn claim_faucet(ref self: ContractState) -> u64 {
+            ILootShowcaseDispatcher { contract_address: self.target.read() }.claim_daily_faucet()
+        }
+    }
+}
+
+// ---- 3. Revert-reroll gacha player: aborts the tx unless the pull is good enough ----
+#[starknet::interface]
+pub trait IRerollPlayer<T> {
+    fn prepare(ref self: T, target: ContractAddress);
+    fn open_or_revert(ref self: T, min_rare: u32) -> Array<u16>;
+}
+
+#[starknet::contract]
+mod RerollPlayer {
+    use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
+    use loot_showcase::types::{NONE_BIAS, PACK_EXPLORER};
+    use starknet::ContractAddress;
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+    use super::IRerollPlayer;
+
+    #[storage]
+    struct Storage {
+        target: ContractAddress,
+    }
+
+    #[abi(embed_v0)]
+    impl RerollImpl of IRerollPlayer<ContractState> {
+        fn prepare(ref self: ContractState, target: ContractAddress) {
+            self.target.write(target);
+            let ls = ILootShowcaseDispatcher { contract_address: target };
+            ls.claim_daily_faucet(); // 165 INK on day 1
+            ls.buy_packs(PACK_EXPLORER, 1);
+        }
+        fn open_or_revert(ref self: ContractState, min_rare: u32) -> Array<u16> {
+            let ids = ILootShowcaseDispatcher { contract_address: self.target.read() }
+                .open_packs_batch(PACK_EXPLORER, 1, NONE_BIAS);
+            let mut rare: u32 = 0;
+            for id in ids.span() {
+                if *id < 256 || *id >= 320 {
+                    rare += 1;
+                }
+            }
+            assert(rare >= min_rare, 'REROLL');
+            ids
+        }
+    }
+}
+
+fn deploy_bogus() -> (ContractAddress, IBogusSrc6AdminDispatcher) {
+    let class = declare("BogusSrc6").unwrap().contract_class();
+    let (a, _) = class.deploy(@array![]).unwrap();
+    (a, IBogusSrc6AdminDispatcher { contract_address: a })
+}
+
+// =====================================================================================
+// A. Badge-ID validation, duplicates & batch atomicity
+// =====================================================================================
+
+#[test]
+fn adv_storage_seeding_sanity() {
+    let c = deploy_default();
+    seed_badge(c, alice(), T5_P0_S0, 7);
+    seed_ink(c, alice(), 1234);
+    seed_stash(c, alice(), 3, 2, 1);
+    assert(bal(c, alice(), T5_P0_S0) == 7, 'badge seed');
+    assert(ink_of(c, alice()) == 1234, 'ink seed');
+    let s = d(c).get_player_snapshot(alice()).pack_stash;
+    assert(s.explorer_packs == 3 && s.adventurer_packs == 2 && s.degen_packs == 1, 'stash seed');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_forge_duplicate_ids_require_three_physical_copies() {
+    let c = deploy_default();
+    seed_badge(c, alice(), T5_P0_S0, 2);
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S0), 'Insufficient badge balance');
+    assert(bal(c, alice(), T5_P0_S0) == 2, 'balance mutated on revert');
+
+    // Each duplicate permutation (b1==b2, b1==b3, b2==b3) must burn 2+1.
+    seed_badge(c, alice(), T5_P0_S0, 1);
+    seed_badge(c, alice(), T5_P0_S1, 5);
+    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S1), 'Insufficient badge balance');
+    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S1, T5_P0_S0), 'Insufficient badge balance');
+    assert_err(sd(c).forge_badges(T5_P0_S1, T5_P0_S0, T5_P0_S0), 'Insufficient badge balance');
+    assert(bal(c, alice(), T5_P0_S0) == 1 && bal(c, alice(), T5_P0_S1) == 5, 'atomicity');
+
+    seed_badge(c, alice(), T5_P0_S0, 3);
+    let out = d(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S0);
+    assert(bal(c, alice(), T5_P0_S0) == 0, 'must burn exactly 3');
+    assert(out == T4_P0_S0 && bal(c, alice(), out) == 1, 'wrong forge output');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_forge_rejects_invalid_and_cross_tier_ids() {
+    let c = deploy_default();
+    seed_badge(c, alice(), T5_P0_S0, 3);
+    seed_ink(c, alice(), 10_000);
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).forge_badges(325, T5_P0_S0, T5_P0_S0), 'Invalid badge id');
+    assert_err(sd(c).forge_badges(T5_P0_S0, 65535, T5_P0_S0), 'Invalid badge id');
+    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, 1000), 'Invalid badge id');
+    // Wildcard of a different tier
+    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T4_WILD), 'Mismatched badge tiers');
+    // Wildcard + two different projects
+    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P1_S0, T5_WILD), 'Wildcard needs 2 same project');
+    // Tier-1 inputs (ids 0..63) can never be forged
+    assert_err(sd(c).forge_badges(0, 0, 0), 'T1 cannot be forged');
+    // Two/three wildcards
+    assert_err(sd(c).forge_badges(T5_WILD, T5_WILD, T5_P0_S0), 'Max 1 wildcard per forge');
+    assert_err(sd(c).forge_badges(T5_WILD, T5_WILD, T5_WILD), 'Max 1 wildcard per forge');
+    assert(bal(c, alice(), T5_P0_S0) == 3 && ink_of(c, alice()) == 10_000, 'state leaked');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_forge_batch_mixed_valid_invalid_is_atomic() {
+    let c = deploy_default();
+    seed_ink(c, alice(), 1000);
+    seed_badge(c, alice(), T5_P0_S0, 3);
+    seed_badge(c, alice(), T5_P1_S0, 3);
+    start_cheat_caller_address(c, alice());
+
+    // valid recipe, then invalid id
+    let r1 = array![(T5_P0_S0, T5_P0_S0, T5_P0_S0), (T5_P1_S0, T5_P1_S0, 999_u16)];
+    assert_err(sd(c).forge_batch(r1.span()), 'Invalid badge id');
+    assert(bal(c, alice(), T5_P0_S0) == 3, 'recipe #1 burn leaked');
+    assert(bal(c, alice(), T4_P0_S0) == 0, 'recipe #1 mint leaked');
+
+    // double-spend: the same 3 copies referenced twice
+    let r2 = array![(T5_P0_S0, T5_P0_S0, T5_P0_S0), (T5_P0_S0, T5_P0_S0, T5_P0_S0)];
+    assert_err(sd(c).forge_batch(r2.span()), 'Insufficient badge balance');
+    assert(bal(c, alice(), T5_P0_S0) == 3, 'double-spend leaked');
+
+    // INK exhausted mid-batch (T4 -> T3 costs 110 each, only 150 INK)
+    seed_ink(c, alice(), 150);
+    seed_badge(c, alice(), T4_P0_S0, 6);
+    let r3 = array![(T4_P0_S0, T4_P0_S0, T4_P0_S0), (T4_P0_S0, T4_P0_S0, T4_P0_S0)];
+    assert_err(sd(c).forge_batch(r3.span()), 'Insufficient INK');
+    assert(ink_of(c, alice()) == 150 && bal(c, alice(), T4_P0_S0) == 6, 'ink batch leaked');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_forge_batch_size_bounds() {
+    let c = deploy_default();
+    start_cheat_caller_address(c, alice());
+    let empty: Array<(u16, u16, u16)> = array![];
+    assert_err(sd(c).forge_batch(empty.span()), 'Invalid batch size');
+    let mut big: Array<(u16, u16, u16)> = array![];
+    for _ in 0..21_u32 {
+        big.append((T5_P0_S0, T5_P0_S0, T5_P0_S0));
+    }
+    assert_err(sd(c).forge_batch(big.span()), 'Invalid batch size');
+}
+
+#[test]
+fn info_forge_batch_allows_chaining_outputs_into_later_recipes() {
+    // [INFO] Outputs are credited immediately, so recipe N+1 may consume recipe N's output.
+    let c = deploy_default();
+    seed_ink(c, alice(), 110);
+    seed_badge(c, alice(), T5_P0_S0, 9);
+    start_cheat_caller_address(c, alice());
+    let r = array![
+        (T5_P0_S0, T5_P0_S0, T5_P0_S0), (T5_P0_S0, T5_P0_S0, T5_P0_S0),
+        (T5_P0_S0, T5_P0_S0, T5_P0_S0), (T4_P0_S0, T4_P0_S0, T4_P0_S0),
+    ];
+    let out = d(c).forge_batch(r.span());
+    assert(*out.at(3) == encode_badge_id(3, 0, 0), 'chain T5->T4->T3');
+    assert(bal(c, alice(), T4_P0_S0) == 0 && ink_of(c, alice()) == 0, 'chain accounting');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_open_packs_batch_bounds_type_and_bias() {
+    let c = deploy_default();
+    seed_stash(c, alice(), 25, 25, 25);
+    let before = raw(c, stash_slot(alice()));
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 0, NONE_BIAS), 'Invalid batch size');
+    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 21, NONE_BIAS), 'Invalid batch size');
+    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 0xffffffff, NONE_BIAS), 'Invalid batch size');
+    assert_err(sd(c).open_packs_batch(3, 1, NONE_BIAS), 'Invalid pack type');
+    assert_err(sd(c).open_packs_batch(255, 1, NONE_BIAS), 'Invalid pack type');
+    // [INFO] invalid pack_type + non-NONE bias surfaces a misleading error string
+    assert_err(sd(c).open_packs_batch(7, 1, 0), 'Adventurer pack is unbiased');
+    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 1, 4), 'Invalid shape bias');
+    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 1, 254), 'Invalid shape bias');
+    assert_err(sd(c).open_packs_batch(PACK_DEGEN, 1, 16), 'Invalid project bias');
+    assert_err(sd(c).open_packs_batch(PACK_ADVENTURER, 1, 0), 'Adventurer pack is unbiased');
+    assert(raw(c, stash_slot(alice())) == before, 'stash mutated on revert');
+
+    seed_stash(c, alice(), 2, 0, 0);
+    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 3, NONE_BIAS), 'Insufficient Explorer packs');
+    assert_err(sd(c).open_packs_batch(PACK_ADVENTURER, 1, NONE_BIAS), 'Insufficient Adventurer packs');
+    assert_err(sd(c).open_packs_batch(PACK_DEGEN, 1, NONE_BIAS), 'Insufficient Degen packs');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_buy_packs_bounds_and_insufficient_ink() {
+    let c = deploy_default();
+    seed_ink(c, alice(), 149);
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).buy_packs(PACK_EXPLORER, 0), 'Invalid pack count');
+    assert_err(sd(c).buy_packs(PACK_EXPLORER, 21), 'Invalid pack count');
+    assert_err(sd(c).buy_packs(PACK_EXPLORER, 0xffffffff), 'Invalid pack count');
+    assert_err(sd(c).buy_packs(3, 1), 'Invalid pack type');
+    assert_err(sd(c).buy_packs(PACK_EXPLORER, 1), 'Insufficient INK');
+    assert(ink_of(c, alice()) == 149, 'ink mutated on revert');
+}
+
+// =====================================================================================
+// B. Cryptography — EIP-191 secp256k1 lane
+// =====================================================================================
+
+#[feature("safe_dispatcher")]
+fn align_vec(
+    c: ContractAddress, r: u256, s: u256, y: bool, evm: EthAddress, mult: u16, ink: u64,
+    proof: Span<felt252>,
+) -> Result<(), Array<felt252>> {
+    sd(c).align_evm_wallet(evm, r, s, y, mult, ink, 1, 1, 1, proof)
+}
+
+#[test]
+fn adv_evm_signature_malleability_and_range_checks() {
+    let c = deploy_default();
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let (r, s, y) = sign_vec_evm(alice(), c, chain_id);
+    let proof = array![VEC_SIBLING];
+    start_cheat_caller_address(c, alice());
+    // High-s twin (r, N - s, !y) -> rejected by corelib low-s rule
+    assert_err(align_vec(c, r, SECP_N - s, !y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    // Zero / out-of-range r and s
+    assert_err(align_vec(c, 0, s, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, r, 0, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, SECP_N, s, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, r, SECP_N, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    let max: u256 = core::num::traits::Bounded::MAX;
+    assert_err(align_vec(c, max, max, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    // Wrong y_parity recovers a different key
+    assert_err_any(align_vec(c, r, s, !y, vec_evm(), 25000, 600, proof.span()));
+    // Zero EthAddress
+    let zero_eth: EthAddress = 0.try_into().unwrap();
+    assert_err(align_vec(c, r, s, y, zero_eth, 25000, 600, proof.span()), 'Invalid signature');
+    // After all failures the legit alignment still works exactly once
+    align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()).unwrap();
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Player already aligned');
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, bob());
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()), 'EVM wallet already claimed');
+}
+
+#[test]
+fn adv_evm_signature_bound_to_caller() {
+    let c = deploy_default();
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let (r, s, y) = sign_vec_evm(alice(), c, chain_id);
+    start_cheat_caller_address(c, bob());
+    let proof = array![VEC_SIBLING];
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Invalid signature');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_evm_merkle_tampering_rejected() {
+    let c = deploy_default();
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let (r, s, y) = sign_vec_evm(alice(), c, chain_id);
+    start_cheat_caller_address(c, alice());
+    let ok = array![VEC_SIBLING];
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25001, 600, ok.span()), 'Invalid holder multiplier');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 9999, 600, ok.span()), 'Invalid holder multiplier');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 65535, 600, ok.span()), 'Invalid holder multiplier');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 24999, 600, ok.span()), 'Invalid Merkle proof');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 601, ok.span()), 'Invalid Merkle proof');
+    let bad_sib = array![VEC_SIBLING + 1];
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, bad_sib.span()), 'Invalid Merkle proof');
+    let extra = array![VEC_SIBLING, 0x1];
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, extra.span()), 'Invalid Merkle proof');
+    let empty: Array<felt252> = array![];
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, empty.span()), 'Invalid Merkle proof');
+    // Supplying the root itself / the leaf as a proof element
+    let root_as_proof = array![vec_evm_root()];
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, root_as_proof.span()), 'Invalid Merkle proof');
+    // Tampered starter packs (5th..7th leaf fields)
+    assert_err(
+        sd(c).align_evm_wallet(vec_evm(), r, s, y, 25000, 600, 2, 1, 1, ok.span()),
+        'Invalid Merkle proof',
+    );
+    assert(!d(c).is_evm_aligned(vec_evm()), 'no partial alignment');
+    assert(ink_of(c, alice()) == 0, 'no partial ink');
+}
+
+#[test]
+#[fuzzer(runs: 12, seed: 0x5eed)]
+#[feature("safe_dispatcher")]
+fn fuzz_evm_alignment_random_keys_low_s_only(raw_sk: u256) {
+    let sk = (raw_sk % (SECP_N - 1)) + 1;
+    let kp = Secp256k1CurveKeyPairImpl::from_secret_key(sk);
+    let evm: EthAddress = public_key_point_to_eth_address::<Secp256k1Point>(kp.public_key);
+    let c = deploy_with_roots(compute_eligibility_leaf(evm, 12345, 100, 0, 0, 0), 0);
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let msg = compute_alignment_msg_hash(alice(), c, chain_id);
+    let (r, s0) = kp.sign(msg).unwrap();
+    let half = SECP_N / 2;
+    let s = if s0 > half {
+        SECP_N - s0
+    } else {
+        s0
+    };
+    let y = !is_eth_signature_valid(msg, Signature { r, s, y_parity: false }, evm).is_ok();
+    assert(is_eth_signature_valid(msg, Signature { r, s, y_parity: y }, evm).is_ok(), 'low-s');
+    assert(
+        is_eth_signature_valid(msg, Signature { r, s: SECP_N - s, y_parity: !y }, evm).is_err(),
+        'high-s twin accepted',
+    );
+
+    let empty: Array<felt252> = array![];
+    start_cheat_caller_address(c, bob());
+    assert_err(
+        sd(c).align_evm_wallet(evm, r, s, y, 12345, 100, 0, 0, 0, empty.span()), 'Invalid signature',
+    );
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, alice());
+    d(c).align_evm_wallet(evm, r, s, y, 12345, 100, 0, 0, 0, empty.span());
+    assert(d(c).is_evm_aligned(evm), 'random key alignment');
+    assert(d(c).get_player_snapshot(alice()).state.holder_mult_bps == 12345, 'mult');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_evm_signature_bound_to_chain_and_contract() {
+    // [REGRESSION L-01] EIP-191 v2 binds (player, contract, chain_id). A valid signature for
+    // (alice, c1, 'SN_SEPOLIA') MUST revert on another contract address or another chain id.
+    let c1 = deploy_default();
+    let c2 = deploy_default();
+    cheat_chain_id(c1, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    cheat_chain_id(c2, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    let (r, s, y) = sign_vec_evm(alice(), c1, 'SN_SEPOLIA');
+    let proof = array![VEC_SIBLING];
+
+    // Cross-contract replay fails
+    start_cheat_caller_address(c2, alice());
+    assert_err(align_vec(c2, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Invalid signature');
+    stop_cheat_caller_address(c2);
+
+    // Cross-chain replay fails
+    cheat_chain_id(c1, 'SN_MAIN', CheatSpan::TargetCalls(1));
+    start_cheat_caller_address(c1, alice());
+    assert_err(align_vec(c1, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Invalid signature');
+
+    // Original domain succeeds
+    d(c1).align_evm_wallet(vec_evm(), r, s, y, 25000, 600, 1, 1, 1, proof.span());
+    assert(d(c1).is_evm_aligned(vec_evm()), 'valid domain aligns');
+}
+
+// =====================================================================================
+// B2. Cryptography — Starknet SRC6 / SNIP-12 lane
+// =====================================================================================
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_starknet_bogus_magic_values_rejected() {
+    let (w, admin) = deploy_bogus();
+    let leaf = compute_starknet_eligibility_leaf(w, 15000, 100, 0, 0, 0);
+    let c = deploy_with_roots(0, leaf);
+    let empty: Array<felt252> = array![];
+    start_cheat_caller_address(c, alice());
+    let bogus: Array<felt252> = array![0, 1, 'VALID' + 1, 'valid', 'INVALID', -1];
+    for v in bogus.span() {
+        admin.configure(*v, false, 0);
+        assert_err(
+            sd(c).align_starknet_wallet(w, empty.span(), 15000, 100, 0, 0, 0, empty.span()),
+            'Invalid Starknet signature',
+        );
+    }
+    // A panicking SRC6 wallet reverts the whole call
+    admin.configure(starknet::VALIDATED, true, 0);
+    assert_err_any(sd(c).align_starknet_wallet(w, empty.span(), 15000, 100, 0, 0, 0, empty.span()));
+    // Zero wallet
+    assert_err(
+        sd(c).align_starknet_wallet(addr(0), empty.span(), 15000, 100, 0, 0, 0, empty.span()),
+        'Invalid Starknet wallet',
+    );
+    assert(!d(c).is_starknet_aligned(w), 'no partial alignment');
+    assert(ink_of(c, alice()) == 0, 'no ink leaked');
+}
+
+// NOTE: align_starknet_wallet(<undeployed address>) cannot be expressed in snforge 0.65 (the VM
+// raises an uncatchable hint error, even under #[should_panic]). It is covered live instead by
+// scripts/probe-sepolia-defenses.mjs ("undeployed SRC6 wallet").
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_starknet_always_valid_wallet_still_needs_merkle_leaf() {
+    let (w, admin) = deploy_bogus();
+    admin.configure(starknet::VALIDATED, false, 0);
+    let c = deploy_with_roots(0, 0x1234); // root unrelated to w
+    let empty: Array<felt252> = array![];
+    start_cheat_caller_address(c, alice());
+    assert_err(
+        sd(c).align_starknet_wallet(w, empty.span(), 25000, 1_000_000, 20, 20, 20, empty.span()),
+        'Starter reward exceeds cap',
+    );
+    assert_err(
+        sd(c).align_starknet_wallet(w, empty.span(), 25000, 10_000, 21, 0, 0, empty.span()),
+        'Starter reward exceeds cap',
+    );
+    assert_err(
+        sd(c).align_starknet_wallet(w, empty.span(), 25000, 10_000, 20, 20, 20, empty.span()),
+        'Invalid Merkle proof',
+    );
+    assert_err(
+        sd(c).align_starknet_wallet(w, empty.span(), 25001, 0, 0, 0, 0, empty.span()),
+        'Invalid holder multiplier',
+    );
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_starknet_signature_bound_to_player_contract_and_chain() {
+    let (w, admin) = deploy_bogus();
+    let leaf = compute_starknet_eligibility_leaf(w, 20000, 50, 0, 0, 0);
+    let c1 = deploy_with_roots(0, leaf);
+    let c2 = deploy_with_roots(0, leaf);
+    cheat_chain_id(c1, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    cheat_chain_id(c2, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    // Wallet accepts ONLY the SNIP-12 hash for (player = alice, contract = c1, SN_SEPOLIA)
+    admin.configure(0, false, compute_starknet_alignment_msg_hash(w, alice(), c1, 'SN_SEPOLIA'));
+    let empty: Array<felt252> = array![];
+
+    // cross-player
+    start_cheat_caller_address(c1, bob());
+    assert_err(
+        sd(c1).align_starknet_wallet(w, empty.span(), 20000, 50, 0, 0, 0, empty.span()),
+        'Invalid Starknet signature',
+    );
+    stop_cheat_caller_address(c1);
+    // cross-contract
+    start_cheat_caller_address(c2, alice());
+    assert_err(
+        sd(c2).align_starknet_wallet(w, empty.span(), 20000, 50, 0, 0, 0, empty.span()),
+        'Invalid Starknet signature',
+    );
+    // cross-chain
+    cheat_chain_id(c1, 'SN_MAIN', CheatSpan::TargetCalls(1));
+    start_cheat_caller_address(c1, alice());
+    assert_err(
+        sd(c1).align_starknet_wallet(w, empty.span(), 20000, 50, 0, 0, 0, empty.span()),
+        'Invalid Starknet signature',
+    );
+    // legit
+    d(c1).align_starknet_wallet(w, empty.span(), 20000, 50, 0, 0, 0, empty.span());
+    assert(d(c1).get_player_snapshot(alice()).state.holder_mult_bps == 20000, 'legit align');
+    assert_err(
+        sd(c1).align_starknet_wallet(w, empty.span(), 20000, 50, 0, 0, 0, empty.span()),
+        'Starknet lane already aligned',
+    );
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_cross_lane_leaf_replay_rejected_with_distinct_roots() {
+    // An EVM-lane proof cannot satisfy the Starknet root.
+    let evm_root = vec_evm_root();
+    let c = deploy_with_roots(evm_root, 0x4242);
+    let evm_as_sn: ContractAddress = addr(0xfcad0b19bb29d4674531d6f115237e16afce377c);
+    start_cheat_caller_address(c, evm_as_sn); // self-shortcut path (no SRC6 call)
+    let proof = array![VEC_SIBLING];
+    let empty: Array<felt252> = array![];
+    assert_err(
+        sd(c).align_starknet_wallet(evm_as_sn, empty.span(), 25000, 600, 1, 1, 1, proof.span()),
+        'Invalid Merkle proof',
+    );
+}
+
+#[test]
+fn info_lane_leaves_lack_domain_separation() {
+    // [INFO] EVM and Starknet leaves share the same preimage layout. If both roots were ever set
+    // to the same (combined) tree, an EVM leaf would be accepted on the Starknet lane by a caller
+    // whose address numerically equals the EVM address (infeasible in practice: ~2^91 work).
+    let c = deploy_with_roots(vec_evm_root(), vec_evm_root());
+    let evm_as_sn: ContractAddress = addr(0xfcad0b19bb29d4674531d6f115237e16afce377c);
+    assert(
+        compute_eligibility_leaf(vec_evm(), 25000, 600, 1, 1, 1) == compute_starknet_eligibility_leaf(
+            evm_as_sn, 25000, 600, 1, 1, 1,
+        ),
+        'leaf layouts identical',
+    );
+    start_cheat_caller_address(c, evm_as_sn);
+    let proof = array![VEC_SIBLING];
+    let empty: Array<felt252> = array![];
+    d(c).align_starknet_wallet(evm_as_sn, empty.span(), 25000, 600, 1, 1, 1, proof.span());
+    assert(d(c).is_starknet_aligned(evm_as_sn), 'cross-lane leaf accepted');
+}
+
+// ---- Reentrancy through is_valid_signature (stale PlayerState overwrite) ----
+
+fn setup_reentrancy(mode: u8) -> (ContractAddress, ContractAddress, ContractAddress) {
+    let c = deploy_with_roots(0, 0);
+    let wclass = declare("ReentrantSrc6Wallet").unwrap().contract_class();
+    let (w, _) = wclass.deploy(@array![]).unwrap();
+    let pclass = declare("AttackerPlayer").unwrap().contract_class();
+    let (p, _) = pclass.deploy(@array![]).unwrap();
+    IReentrantWalletDispatcher { contract_address: w }.set_hook(p);
+    IAttackerPlayerDispatcher { contract_address: p }.setup(c, w, mode, 10000, 400, 1);
+    // Owner publishes a Starknet root containing the (attacker-controlled, eligible) wallet.
+    let leaf = compute_starknet_eligibility_leaf(w, 10000, 400, 0, 1, 0);
+    start_cheat_caller_address(c, owner());
+    d(c).set_starknet_eligibility_merkle_root(leaf);
+    stop_cheat_caller_address(c);
+    (c, w, p)
+}
+
+#[test]
+fn control_honest_starknet_alignment_baseline() {
+    // Baseline for the exploit PoCs below: honest alignment yields 400 INK + 1 Adventurer pack.
+    let (w, admin) = deploy_bogus();
+    admin.configure(starknet::VALIDATED, false, 0);
+    let c = deploy_with_roots(0, compute_starknet_eligibility_leaf(w, 10000, 400, 0, 1, 0));
+    let empty: Array<felt252> = array![];
+    start_cheat_caller_address(c, alice());
+    d(c).align_starknet_wallet(w, empty.span(), 10000, 400, 0, 1, 0, empty.span());
+    let snap = d(c).get_player_snapshot(alice());
+    assert(snap.state.ink_balance == 400, 'baseline ink');
+    assert(snap.pack_stash.adventurer_packs == 1, 'baseline packs');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_reentrant_src6_blocked_mode1() {
+    // [REGRESSION H-01] ReentrancyGuard + CEI block malicious SRC6 wallet re-entry (mode 1).
+    let (c, w, p) = setup_reentrancy(1);
+    let safe_attacker = IAttackerPlayerSafeDispatcher { contract_address: p };
+    match safe_attacker.attack() {
+        Result::Ok(_) => core::panic_with_felt252('expected reentrancy revert'),
+        Result::Err(_) => {},
+    }
+    let snap = d(c).get_player_snapshot(p);
+    assert(!d(c).is_starknet_aligned(w), 'claimed flag rolled back');
+    assert(snap.state.ink_balance == 0, 'no ink granted');
+    assert(snap.pack_stash.adventurer_packs == 0, 'no packs granted');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_reentrant_src6_blocked_mode2() {
+    // [REGRESSION H-01] ReentrancyGuard + CEI block faucet-reset re-entry (mode 2).
+    let (c, w, p) = setup_reentrancy(2);
+    let safe_attacker = IAttackerPlayerSafeDispatcher { contract_address: p };
+    match safe_attacker.attack() {
+        Result::Ok(_) => core::panic_with_felt252('expected reentrancy revert'),
+        Result::Err(_) => {},
+    }
+    let snap = d(c).get_player_snapshot(p);
+    assert(!d(c).is_starknet_aligned(w), 'claimed flag rolled back');
+    assert(snap.state.last_claim_day == 0, 'faucet untouched');
+    assert(snap.pack_stash.explorer_packs == 0, 'no packs kept');
+    assert(snap.state.ink_balance == 0, 'no ink leaked');
+}
+
+// =====================================================================================
+// C. Integer bounds, truncation & season boundaries
+// =====================================================================================
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_erc1155_u256_ids_never_alias_into_u16() {
+    let c = deploy_default();
+    seed_badge(c, alice(), 0, 5);
+    start_cheat_caller_address(c, alice());
+    let empty: Array<felt252> = array![];
+    let ids: Array<u256> = array![
+        65536, 65536 * 3, 325, 0xffff, u256 { low: 0, high: 1 }, u256 { low: 256, high: 1 },
+        core::num::traits::Bounded::MAX,
+    ];
+    for id in ids.span() {
+        assert_err(sd(c).safe_transfer_from(alice(), bob(), *id, 1, empty.span()), 'Invalid badge id');
+        assert_err(sd(c).balance_of(alice(), *id), 'Invalid badge id');
+    }
+    assert(bal(c, alice(), 0) == 5 && bal(c, bob(), 0) == 0, 'badge 0 aliased');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_erc1155_value_overflow_and_overdraw() {
+    let c = deploy_default();
+    seed_badge(c, alice(), T5_P0_S0, 5);
+    start_cheat_caller_address(c, alice());
+    let e: Array<felt252> = array![];
+    let id: u256 = T5_P0_S0.into();
+    assert_err(sd(c).safe_transfer_from(alice(), bob(), id, 0x100000000, e.span()), 'Amount overflow');
+    assert_err(sd(c).safe_transfer_from(alice(), bob(), id, u256 { low: 5, high: 1 }, e.span()), 'Amount overflow');
+    assert_err(sd(c).safe_transfer_from(alice(), bob(), id, 6, e.span()), 'Insufficient badge balance');
+    assert(bal(c, alice(), T5_P0_S0) == 5 && bal(c, bob(), T5_P0_S0) == 0, 'leak');
+}
+
+#[test]
+#[fuzzer(runs: 48, seed: 0xa11a5)]
+#[feature("safe_dispatcher")]
+fn fuzz_erc1155_transfer_id_value(sel: u8, raw_lo: u128, raw_hi: u128, raw_value: u128) {
+    let c = deploy_default();
+    seed_badge(c, alice(), 0, 11); // aliasing canary
+    let k = sel % 4;
+    let id: u256 = if k == 0 {
+        u256 { low: raw_lo % 325, high: 0 }
+    } else if k == 1 {
+        u256 { low: (raw_lo % 0xffff + 1) * 65536, high: 0 } // multiples of 2^16
+    } else if k == 2 {
+        u256 { low: raw_lo, high: raw_hi % 4 + 1 }
+    } else {
+        u256 { low: raw_lo, high: 0 }
+    };
+    let value: u256 = (raw_value % 12).into();
+    let valid_id = id < 325;
+    if valid_id && id != 0 {
+        seed_badge(c, alice(), id.try_into().unwrap(), 7);
+    }
+    let start_bal: u256 = if !valid_id {
+        0
+    } else if id == 0 {
+        11
+    } else {
+        7
+    };
+    start_cheat_caller_address(c, alice());
+    let e: Array<felt252> = array![];
+    let res = sd(c).safe_transfer_from(alice(), bob(), id, value, e.span());
+    let expect_ok = valid_id && value <= start_bal;
+    match res {
+        Result::Ok(_) => {
+            assert(expect_ok, 'unexpected success');
+            let bid: u16 = id.try_into().unwrap();
+            assert(bal(c, alice(), bid) == start_bal - value, 'sender');
+            assert(bal(c, bob(), bid) == value, 'recipient');
+        },
+        Result::Err(_) => {
+            assert(!expect_ok, 'unexpected revert');
+            if valid_id {
+                let bid: u16 = id.try_into().unwrap();
+                assert(bal(c, alice(), bid) == start_bal, 'revert leak');
+            }
+        },
+    }
+    if id != 0 {
+        assert(bal(c, alice(), 0) == 11 && bal(c, bob(), 0) == 0, 'badge 0 aliased');
+    }
+}
+
+#[test]
+#[fuzzer(runs: 40, seed: 0x5107)]
+#[feature("safe_dispatcher")]
+fn fuzz_inscribe_slot_id_bounds_atomic(slot_id: u8) {
+    let c = deploy_default();
+    seed_ink(c, alice(), 10);
+    seed_badge(c, alice(), T5_P0_S0, 1);
+    let grid_before = raw(c, grid_slot(alice()));
+    start_cheat_caller_address(c, alice());
+    let res = sd(c).inscribe_slot(slot_id, T5_P0_S0);
+    if slot_id >= 1 && slot_id <= 8 {
+        res.unwrap();
+        assert(ink_of(c, alice()) == 0 && bal(c, alice(), T5_P0_S0) == 0, 'inscribe cost');
+    } else {
+        assert_err(res, 'Invalid showcase slot id');
+        assert(ink_of(c, alice()) == 10, 'ink leaked');
+        assert(bal(c, alice(), T5_P0_S0) == 1, 'badge leaked');
+        assert(raw(c, grid_slot(alice())) == grid_before, 'grid leaked');
+    }
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_inscribe_rejects_wildcards_invalid_ids_and_unowned() {
+    let c = deploy_default();
+    seed_ink(c, alice(), 1000);
+    start_cheat_caller_address(c, alice());
+    let mut id: u16 = 320;
+    while id < 325 {
+        seed_badge(c, alice(), id, 1);
+        assert_err(sd(c).inscribe_slot(1, id), 'Wildcards cannot inscribe');
+        id += 1;
+    }
+    assert_err(sd(c).inscribe_slot(1, 325), 'Invalid badge id');
+    assert_err(sd(c).inscribe_slot(1, 65535), 'Invalid badge id');
+    assert_err(sd(c).inscribe_slot(1, T5_P0_S0), 'Insufficient badge balance');
+    assert(ink_of(c, alice()) == 1000, 'ink leaked');
+}
+
+#[test]
+fn info_inscribe_overwrites_slot_and_destroys_previous_badge() {
+    // [INFO] Re-inscribing an occupied slot silently burns the previous badge (frontend parity).
+    let c = deploy_default();
+    seed_ink(c, alice(), 100);
+    seed_badge(c, alice(), T5_P0_S0, 1);
+    seed_badge(c, alice(), T5_P1_S0, 1);
+    start_cheat_caller_address(c, alice());
+    d(c).inscribe_slot(1, T5_P0_S0);
+    d(c).inscribe_slot(1, T5_P1_S0);
+    let snap = d(c).get_player_snapshot(alice());
+    assert(snap.showcase.slot1 == ShowcaseSlot { tier: 5, project: 1, shape: 0 }, 'overwritten');
+    assert(bal(c, alice(), T5_P0_S0) == 0, 'first badge gone, no refund');
+}
+
+#[test]
+#[fuzzer(runs: 40, seed: 0xca1)]
+#[feature("safe_dispatcher")]
+fn fuzz_calendar_day_bounds(day: u8) {
+    let c = deploy_default();
+    set_day(c, 40);
+    start_cheat_caller_address(c, alice());
+    let before = raw(c, state_slot(alice()));
+    let res = sd(c).claim_calendar_day(day);
+    if day >= 1 && day <= 40 {
+        res.unwrap();
+        assert_err(sd(c).claim_calendar_day(day), 'Already claimed calendar day');
+    } else {
+        assert_err(res, 'Invalid calendar day');
+        assert(raw(c, state_slot(alice())) == before, 'state leaked');
+    }
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_calendar_future_day_locked() {
+    let c = deploy_default();
+    set_day(c, 5);
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).claim_calendar_day(6), 'Calendar day locked');
+    assert_err(sd(c).claim_calendar_day(40), 'Calendar day locked');
+    d(c).claim_calendar_day(5);
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_before_season_start_everything_reverts_without_underflow() {
+    let c = deploy_default();
+    seed_ink(c, alice(), 10_000);
+    seed_stash(c, alice(), 1, 1, 1);
+    seed_badge(c, alice(), T5_P0_S0, 3);
+    let proof = array![VEC_SIBLING];
+    let e: Array<felt252> = array![];
+    let tss: Array<u64> = array![0, 1, SEASON_START - 1];
+    for ts in tss.span() {
+        start_cheat_block_timestamp(c, *ts);
+        start_cheat_caller_address(c, alice());
+        assert_err(sd(c).claim_daily_faucet(), 'Season has not started');
+        assert_err(sd(c).claim_calendar_day(1), 'Season has not started');
+        assert_err(sd(c).buy_packs(PACK_EXPLORER, 1), 'Season has not started');
+        assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 1, NONE_BIAS), 'Season has not started');
+        assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S0), 'Season has not started');
+        assert_err(sd(c).inscribe_slot(1, T5_P0_S0), 'Season has not started');
+        assert_err(
+            sd(c).align_evm_wallet(vec_evm(), 1, 1, true, 25000, 600, 1, 1, 1, proof.span()),
+            'Season has not started',
+        );
+        assert_err(
+            sd(c).align_starknet_wallet(alice(), e.span(), 10000, 0, 0, 0, 0, e.span()),
+            'Season has not started',
+        );
+        // views must not underflow
+        let (_, _, day, _) = d(c).get_season_info();
+        assert(day == 0, 'pre-season day');
+        assert(d(c).get_player_snapshot(alice()).current_season_day == 0, 'pre-season snap');
+    }
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_season_end_boundary_is_exclusive() {
+    let c = deploy_default();
+    let end = SEASON_START + SEASON_DURATION_SECS;
+    start_cheat_caller_address(c, alice());
+    start_cheat_block_timestamp(c, end - 1);
+    d(c).claim_daily_faucet(); // last valid second
+    start_cheat_block_timestamp(c, end);
+    assert_err(sd(c).claim_calendar_day(1), 'Season frozen at Day 50');
+    assert_err(sd(c).buy_packs(PACK_EXPLORER, 1), 'Season frozen at Day 50');
+    start_cheat_block_timestamp(c, 0xffffffffffffffff);
+    assert_err(sd(c).claim_daily_faucet(), 'Season frozen at Day 50');
+    let (_, _, day, _) = d(c).get_season_info();
+    assert(day == 50, 'clamped to 50');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_testnet_advance_days_bounds() {
+    let c = deploy_default();
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).testnet_advance_days(0), 'Invalid day advance');
+    assert_err(sd(c).testnet_advance_days(51), 'Invalid day advance');
+    assert_err(sd(c).testnet_advance_days(255), 'Invalid day advance');
+    for _ in 0..7_u32 {
+        d(c).testnet_advance_days(50); // 350
+    }
+    d(c).testnet_advance_days(15); // 365
+    assert_err(sd(c).testnet_advance_days(1), 'Day offset limit reached');
+    // Isolation: bob's clock untouched
+    assert(d(c).get_player_snapshot(bob()).current_season_day == 1, 'isolation');
+}
+
+#[test]
+fn adv_streak_resets_on_new_season_week_and_accumulates_within_week() {
+    // [REGRESSION L-04] Streak uses Season-week (day - 1) / 7: accumulates within a week and
+    // resets to 1 when crossing into a new Season-week.
+    let c = deploy_default();
+    start_cheat_caller_address(c, alice());
+    d(c).claim_daily_faucet(); // Day 1 (Week 0) -> streak 1
+    assert(d(c).get_player_snapshot(alice()).state.current_streak == 1, 'd1 streak');
+    set_day(c, 5);
+    d(c).claim_daily_faucet(); // Day 5 (Week 0) -> streak 2
+    assert(d(c).get_player_snapshot(alice()).state.current_streak == 2, 'd5 same week');
+    set_day(c, 8);
+    d(c).claim_daily_faucet(); // Day 8 (Week 1) -> reset to 1
+    assert(d(c).get_player_snapshot(alice()).state.current_streak == 1, 'd8 new week');
+    set_day(c, 30);
+    d(c).claim_daily_faucet(); // Day 30 (Week 4) -> reset to 1
+    assert(d(c).get_player_snapshot(alice()).state.current_streak == 1, 'd30 new week');
+}
+
+// =====================================================================================
+// D. Bit-packing (StorePacking) collision / round-trip fuzzing
+// =====================================================================================
+
+#[test]
+#[fuzzer(runs: 256, seed: 0xb175)]
+fn fuzz_player_state_packing_roundtrip(
+    ink: u64, lcd: u8, streak: u8, mult: u16, boost: u8, mask: u64, flags: u8,
+) {
+    let st = PlayerState {
+        ink_balance: ink,
+        last_claim_day: lcd,
+        current_streak: streak,
+        holder_mult_bps: mult,
+        calendar_boost_pct: boost,
+        calendar_claimed_mask: mask & 0xffffffffff,
+        shiny: (flags & 1) != 0,
+        aligned: (flags & 2) != 0,
+        showcase_minted: (flags & 4) != 0,
+        starknet_aligned: (flags & 8) != 0,
+    };
+    let packed = PlayerStateStorePacking::pack(st);
+    assert(PlayerStateStorePacking::unpack(packed) == st, 'PlayerState roundtrip');
+}
+
+#[test]
+fn adv_player_state_max_fields_do_not_bleed() {
+    let max = PlayerState {
+        ink_balance: 0xffffffffffffffff,
+        last_claim_day: 0xff,
+        current_streak: 0xff,
+        holder_mult_bps: 0xffff,
+        calendar_boost_pct: 0xff,
+        calendar_claimed_mask: 0xffffffffff,
+        shiny: true,
+        aligned: true,
+        showcase_minted: true,
+        starknet_aligned: true,
+    };
+    assert(PlayerStateStorePacking::unpack(PlayerStateStorePacking::pack(max)) == max, 'max');
+    // Each single-field max with all others zero must not leak into neighbours.
+    let mut z = default_player_state();
+    z.holder_mult_bps = 0;
+    z.ink_balance = 0xffffffffffffffff;
+    let r = PlayerStateStorePacking::unpack(PlayerStateStorePacking::pack(z));
+    assert(r.last_claim_day == 0 && r.ink_balance == 0xffffffffffffffff, 'ink bleed');
+}
+
+#[test]
+fn info_player_state_mask_truncated_to_40_bits() {
+    // [INFO] Bits >= 40 of calendar_claimed_mask are silently dropped (unreachable: day <= 40).
+    let mut st = default_player_state();
+    st.calendar_claimed_mask = 0x10000000001;
+    let r = PlayerStateStorePacking::unpack(PlayerStateStorePacking::pack(st));
+    assert(r.calendar_claimed_mask == 1, 'mask truncated');
+    assert(!r.shiny, 'no bleed into shiny');
+}
+
+fn slot_from(word: u256) -> ShowcaseSlot {
+    let tier: u8 = (word % 6).try_into().unwrap();
+    if tier == 0 {
+        return ShowcaseSlot { tier: 0, project: 0, shape: 0 };
+    }
+    let project: u8 = ((word / 6) % 16).try_into().unwrap();
+    let shape: u8 = ((word / 96) % 4).try_into().unwrap();
+    ShowcaseSlot { tier, project, shape }
+}
+
+#[test]
+#[fuzzer(runs: 256, seed: 0x6e1d)]
+fn fuzz_showcase_grid_packing_roundtrip(seed: felt252) {
+    let mut words: Array<u256> = array![];
+    for i in 0..8_u32 {
+        words.append(poseidon_hash_span(array![seed, i.into()].span()).into());
+    }
+    let g = ShowcaseGrid {
+        slot1: slot_from(*words.at(0)),
+        slot2: slot_from(*words.at(1)),
+        slot3: slot_from(*words.at(2)),
+        slot4: slot_from(*words.at(3)),
+        slot5: slot_from(*words.at(4)),
+        slot6: slot_from(*words.at(5)),
+        slot7: slot_from(*words.at(6)),
+        slot8: slot_from(*words.at(7)),
+    };
+    let packed = ShowcaseGridStorePacking::pack(g);
+    let pu: u256 = packed.into();
+    assert(pu < 0x10000000000000000000000, 'grid exceeds 88 bits');
+    assert(ShowcaseGridStorePacking::unpack(packed) == g, 'ShowcaseGrid roundtrip');
+}
+
+#[test]
+fn info_showcase_slot_packing_masks_out_of_range_fields() {
+    // [INFO] pack_slot masks tier&7 / project&31 / shape&7. Out-of-range values (unreachable via
+    // decode_badge_id) would alias silently, e.g. tier 8 -> empty slot.
+    let mut g = empty_showcase_grid();
+    g.slot1 = ShowcaseSlot { tier: 8, project: 3, shape: 1 };
+    g.slot2 = ShowcaseSlot { tier: 1, project: 33, shape: 0 };
+    let r = ShowcaseGridStorePacking::unpack(ShowcaseGridStorePacking::pack(g));
+    assert(r.slot1.tier == 0, 'tier 8 aliased to empty');
+    assert(r.slot2.project == 1, 'project 33 aliased to 1');
+}
+
+#[test]
+#[fuzzer(runs: 256, seed: 0x57a5)]
+fn fuzz_pack_stash_packing_roundtrip(a: u32, b: u32, c_: u32, x: u32, y: u32, z: u32) {
+    let st = PackStash {
+        explorer_packs: a,
+        adventurer_packs: b,
+        degen_packs: c_,
+        explorer_nonce: x,
+        adventurer_nonce: y,
+        degen_nonce: z,
+    };
+    assert(PackStashStorePacking::unpack(PackStashStorePacking::pack(st)) == st, 'PackStash');
+}
+
+#[test]
+#[fuzzer(runs: 256, seed: 0x1d5)]
+fn fuzz_badge_id_codec_bijective(raw_id: u16) {
+    let id = raw_id % 325;
+    let (t, p, s) = decode_badge_id(id);
+    assert(t >= 1 && t <= 5, 'tier range');
+    assert(encode_badge_id(t, p, s) == id, 'codec bijection');
+    assert(is_wildcard_id(id) == (p == WILDCARD_PROJECT && s == WILDCARD_SHAPE), 'wildcard flag');
+}
+
+// =====================================================================================
+// E. ERC-1155 / ERC-721 transfer edge cases
+// =====================================================================================
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_erc1155_authorization_self_zero_and_operator() {
+    let c = deploy_default();
+    seed_badge(c, alice(), T5_P0_S0, 5);
+    let e: Array<felt252> = array![];
+    let id: u256 = T5_P0_S0.into();
+
+    // unauthorised operator
+    start_cheat_caller_address(c, bob());
+    assert_err(sd(c).safe_transfer_from(alice(), bob(), id, 1, e.span()), 'Not authorized');
+    stop_cheat_caller_address(c);
+
+    // zero recipient / self-approval
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).safe_transfer_from(alice(), addr(0), id, 1, e.span()), 'Transfer to zero address');
+    assert_err(sd(c).set_approval_for_all(alice(), true), 'Cannot approve self');
+    // self-transfer is a no-op on balance; zero-value transfer is allowed [INFO]
+    d(c).safe_transfer_from(alice(), alice(), id, 3, e.span());
+    assert(bal(c, alice(), T5_P0_S0) == 5, 'self-transfer changed balance');
+    d(c).safe_transfer_from(alice(), bob(), id, 0, e.span());
+    assert(bal(c, bob(), T5_P0_S0) == 0, 'zero-value moved funds');
+    d(c).set_approval_for_all(bob(), true);
+    stop_cheat_caller_address(c);
+
+    // approved operator can move; then revoke
+    start_cheat_caller_address(c, bob());
+    d(c).safe_transfer_from(alice(), carol(), id, 2, e.span());
+    assert(bal(c, carol(), T5_P0_S0) == 2, 'operator move');
+    // operator approval is per-owner, not global
+    seed_badge(c, carol(), T5_P1_S0, 1);
+    assert_err(
+        sd(c).safe_transfer_from(carol(), bob(), T5_P1_S0.into(), 1, e.span()), 'Not authorized',
+    );
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, alice());
+    d(c).set_approval_for_all(bob(), false);
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, bob());
+    assert_err(sd(c).safe_transfer_from(alice(), carol(), id, 1, e.span()), 'Not authorized');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_showcase_erc721_soulbound_and_unlock_rules() {
+    let c = deploy_default();
+    let token: u256 = {
+        let f: felt252 = alice().into();
+        f.into()
+    };
+    let end = SEASON_START + SEASON_DURATION_SECS;
+    start_cheat_caller_address(c, alice());
+    d(c).claim_daily_faucet(); // no longer implicitly mints Showcase
+    assert(d(c).owner_of_showcase(token) == addr(0), 'not implicitly minted');
+
+    start_cheat_block_timestamp(c, end - 1);
+    assert_err(sd(c).mint_showcase(), 'Mint locked until Day 50');
+    assert_err(sd(c).transfer_showcase(bob(), token), 'Showcase not minted');
+
+    start_cheat_block_timestamp(c, end);
+    assert_err(sd(c).transfer_showcase(bob(), token), 'Showcase not minted');
+    d(c).mint_showcase();
+    assert(d(c).owner_of_showcase(token) == alice(), 'minted');
+    assert_err(sd(c).mint_showcase(), 'Showcase already minted');
+    assert_err(sd(c).transfer_showcase(addr(0), token), 'Transfer to zero address');
+    stop_cheat_caller_address(c);
+
+    start_cheat_caller_address(c, bob());
+    assert_err(sd(c).transfer_showcase(bob(), token), 'Caller not Showcase owner');
+    let bob_token: u256 = {
+        let f: felt252 = bob().into();
+        f.into()
+    };
+    assert_err(sd(c).transfer_showcase(carol(), bob_token), 'Showcase not minted');
+    stop_cheat_caller_address(c);
+
+    start_cheat_caller_address(c, alice());
+    d(c).transfer_showcase(bob(), token);
+    assert(d(c).owner_of_showcase(token) == bob(), 'transferred');
+    assert_err(sd(c).transfer_showcase(carol(), token), 'Caller not Showcase owner');
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, bob());
+    d(c).transfer_showcase(carol(), token);
+    assert(d(c).owner_of_showcase(token) == carol(), 'second hop');
+
+    // token ids outside felt252 / ContractAddress range
+    let max: u256 = core::num::traits::Bounded::MAX;
+    assert_err(sd(c).owner_of_showcase(max), 'Invalid showcase token id');
+    let above_addr: u256 = 0x800000000000000000000000000000000000000000000000000000000000000;
+    assert_err(sd(c).owner_of_showcase(above_addr), 'Invalid creator');
+}
+
+#[test]
+fn info_testnet_offset_bypasses_showcase_soulbound() {
+    // [INFO][TESTNET-ONLY] mint_showcase uses the owner's private day offset, so a player can
+    // self-advance 50 days, mint, and trade the Showcase on real Day 1. Remove for mainnet.
+    let c = deploy_default();
+    let token: u256 = {
+        let f: felt252 = alice().into();
+        f.into()
+    };
+    start_cheat_caller_address(c, alice());
+    d(c).claim_daily_faucet();
+    d(c).testnet_advance_days(50);
+    d(c).mint_showcase();
+    d(c).transfer_showcase(bob(), token);
+    assert(d(c).owner_of_showcase(token) == bob(), 'soulbound bypassed on day 1');
+    let (_, _, real_day, _) = d(c).get_season_info();
+    assert(real_day == 1, 'real day 1');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_badges_frozen_after_day_50_and_post_season_lifecycle() {
+    // [REGRESSION] Season Days 1..50: badges tradable, swap locked.
+    // Post-Season Days 51..57: badge transfers frozen, inscribe costs 0 INK, swap enabled.
+    // Minting locks further inscribe/swap and unlocks ERC-721 transfer.
+    // After Day 57: inscribe/swap locked, un-minted players can still mint_showcase().
+    let c = deploy_default();
+    let end = SEASON_START + SEASON_DURATION_SECS;
+    let post_end = end + POST_SEASON_DURATION_SECS;
+    assert(d(c).get_post_season_end_timestamp() == post_end, 'post_season_end');
+
+    seed_badge(c, alice(), T5_P0_S0, 2);
+    seed_badge(c, alice(), T5_P1_S0, 2);
+    seed_ink(c, alice(), 10);
+    let e: Array<felt252> = array![];
+
+    // Season active: transfer allowed, swap blocked
+    start_cheat_caller_address(c, alice());
+    d(c).safe_transfer_from(alice(), bob(), T5_P0_S0.into(), 1, e.span());
+    d(c).inscribe_slot(1, T5_P0_S0); // costs 10 INK during Season -> 0 INK left
+    assert(ink_of(c, alice()) == 0, 'season inscribe cost');
+    assert_err(sd(c).swap_showcase_slots(1, 2), 'Only available in post-season');
+
+    // Receiver advanced past Day 50 -> transfer blocked too
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, bob());
+    d(c).testnet_advance_days(50);
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, alice());
+    assert_err(
+        sd(c).safe_transfer_from(alice(), bob(), T5_P1_S0.into(), 1, e.span()),
+        'Badge trading closed',
+    );
+
+    // Post-Season (Day 50+): transfers frozen, 0 INK inscribe, swap works
+    start_cheat_block_timestamp(c, end);
+    assert_err(
+        sd(c).safe_transfer_from(alice(), carol(), T5_P1_S0.into(), 1, e.span()),
+        'Badge trading closed',
+    );
+    d(c).inscribe_slot(2, T5_P1_S0); // 0 INK even though balance is 0
+    assert(ink_of(c, alice()) == 0, 'post-season inscribe free');
+    assert_err(sd(c).swap_showcase_slots(1, 1), 'Cannot swap identical slots');
+    assert_err(sd(c).swap_showcase_slots(0, 1), 'Invalid showcase slot id');
+    assert_err(sd(c).swap_showcase_slots(1, 9), 'Invalid showcase slot id');
+    d(c).swap_showcase_slots(1, 2); // occupied <-> occupied
+    let g1 = d(c).get_player_snapshot(alice()).showcase;
+    assert(g1.slot1.project == 1 && g1.slot2.project == 0, 'swapped 1<->2');
+    d(c).swap_showcase_slots(1, 8); // occupied <-> empty
+    let g2 = d(c).get_player_snapshot(alice()).showcase;
+    assert(g2.slot1.tier == 0 && g2.slot8.project == 1, 'swapped 1<->8');
+
+    // Minting locks further edits
+    d(c).mint_showcase();
+    assert_err(sd(c).inscribe_slot(3, T5_P1_S0), 'Showcase already minted');
+    assert_err(sd(c).swap_showcase_slots(2, 3), 'Showcase already minted');
+
+    // After Post-Season: carol cannot edit, can still mint
+    stop_cheat_caller_address(c);
+    seed_badge(c, carol(), T5_P0_S0, 1);
+    start_cheat_block_timestamp(c, post_end);
+    start_cheat_caller_address(c, carol());
+    assert_err(sd(c).inscribe_slot(1, T5_P0_S0), 'Post-season ended');
+    assert_err(sd(c).swap_showcase_slots(1, 2), 'Post-season ended');
+    d(c).mint_showcase();
+    assert(d(c).owner_of_showcase({ let f: felt252 = carol().into(); f.into() }) == carol(), 'late mint');
+}
+
+#[test]
+fn info_sybil_funnel_calendar_wildcards_into_main_account() {
+    // [INFO/MEDIUM] Unaligned fresh addresses can claim faucet + calendar rewards and funnel the
+    // transferable badges to one account (INK is soulbound, badges are not).
+    let c = deploy_default();
+    set_day(c, 12);
+    let main = carol();
+    let e: Array<felt252> = array![];
+    for i in 1..6_u32 {
+        let sybil: ContractAddress = addr(0x5b11_0000 + i.into());
+        start_cheat_caller_address(c, sybil);
+        d(c).claim_daily_faucet();
+        d(c).claim_calendar_day(12); // free T4 Wildcard
+        d(c).safe_transfer_from(sybil, main, T4_WILD.into(), 1, e.span());
+        stop_cheat_caller_address(c);
+    }
+    assert(bal(c, main, T4_WILD) == 5, '5 sybil wildcards funnelled');
+}
+
+// =====================================================================================
+// F. Admin access control
+// =====================================================================================
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_admin_setters_owner_only() {
+    let c = deploy_default();
+    let callers: Array<ContractAddress> = array![alice(), addr(0), addr(0x111112)];
+    for who in callers.span() {
+        start_cheat_caller_address(c, *who);
+        assert_err(sd(c).set_eligibility_merkle_root(0x1), 'Only owner');
+        assert_err(sd(c).set_starknet_eligibility_merkle_root(0x1), 'Only owner');
+        stop_cheat_caller_address(c);
+    }
+    let (_, _, _, root) = d(c).get_season_info();
+    assert(root == vec_evm_root(), 'root unchanged');
+    start_cheat_caller_address(c, owner());
+    d(c).set_eligibility_merkle_root(0x77);
+    d(c).set_starknet_eligibility_merkle_root(0x88);
+    let (_, _, _, root2) = d(c).get_season_info();
+    assert(root2 == 0x77 && d(c).get_starknet_merkle_root() == 0x88, 'owner set');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_starter_reward_caps_zero_owner_and_two_step_ownership() {
+    // [REGRESSION L-02] Zero owner rejected, starter rewards capped, two-step ownership handover.
+    let class = declare("LootShowcase").unwrap().contract_class();
+    let zero_calldata = array![0, SEASON_START.into(), 0, 0];
+    assert(class.deploy(@zero_calldata).is_err(), 'zero owner accepted');
+
+    let c = deploy_default();
+    assert(d(c).get_owner() == owner(), 'initial owner');
+    assert(d(c).get_pending_owner() == addr(0), 'empty pending owner');
+
+    // Starter reward caps enforced even with owner-published root
+    let over_ink_leaf = compute_starknet_eligibility_leaf(owner(), 25000, 10001, 20, 20, 20);
+    start_cheat_caller_address(c, owner());
+    d(c).set_starknet_eligibility_merkle_root(over_ink_leaf);
+    let e: Array<felt252> = array![];
+    assert_err(
+        sd(c).align_starknet_wallet(owner(), e.span(), 25000, 10001, 20, 20, 20, e.span()),
+        'Starter reward exceeds cap',
+    );
+    assert_err(
+        sd(c).align_starknet_wallet(owner(), e.span(), 25000, 10000, 21, 0, 0, e.span()),
+        'Starter reward exceeds cap',
+    );
+    // Max-capped values succeed
+    let capped_leaf = compute_starknet_eligibility_leaf(owner(), 25000, 10000, 20, 20, 20);
+    d(c).set_starknet_eligibility_merkle_root(capped_leaf);
+    d(c).align_starknet_wallet(owner(), e.span(), 25000, 10000, 20, 20, 20, e.span());
+    assert(ink_of(c, owner()) == 10000, 'capped ink');
+
+    // Two-step ownership transfer
+    assert_err(sd(c).transfer_ownership(addr(0)), 'Invalid owner address');
+    d(c).transfer_ownership(bob());
+    assert(d(c).get_pending_owner() == bob(), 'pending owner set');
+    assert(d(c).get_owner() == owner(), 'owner unchanged until accepted');
+    stop_cheat_caller_address(c);
+
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).accept_ownership(), 'Only pending owner');
+    assert_err(sd(c).transfer_ownership(alice()), 'Only owner');
+    stop_cheat_caller_address(c);
+
+    start_cheat_caller_address(c, bob());
+    d(c).accept_ownership();
+    assert(d(c).get_owner() == bob(), 'new owner active');
+    assert(d(c).get_pending_owner() == addr(0), 'pending cleared');
+    assert_err(sd(c).accept_ownership(), 'Only pending owner');
+}
+
+// =====================================================================================
+// G. Pack / Forge RNG predictability & bias gaming
+// =====================================================================================
+
+fn predict_pack(
+    ts: u64, tx_hash: felt252, player: ContractAddress, pack_type: u8, nonce: u32, bias: u8,
+) -> Array<u16> {
+    let entropy = poseidon_hash_span(array![ts.into(), tx_hash, nonce.into()].span());
+    let sk = expand_pack_skeletons(entropy, player.into(), pack_type, nonce);
+    let mut out: Array<u16> = array![];
+    for i in 0..5_usize {
+        out.append(resolve_skeleton_badge_id(*sk.at(i), pack_type, bias));
+    }
+    out
+}
+
+#[test]
+fn exploit_poc_pack_rng_precomputable_from_tx_hash_and_timestamp() {
+    // [EXPLOIT-POC][HIGH] entropy = poseidon(block_timestamp, tx_hash, nonce). The signer knows
+    // tx_hash before broadcasting and the pending block timestamp is public -> exact offline
+    // prediction (or starknet_simulateTransactions) of every pull before committing.
+    let c = deploy_default();
+    seed_stash(c, alice(), 0, 0, 1);
+    let tx_hash = 0xdeadbeef;
+    start_cheat_transaction_hash(c, tx_hash);
+    let predicted = predict_pack(SEASON_START + 100, tx_hash, alice(), PACK_DEGEN, 0, 7);
+    start_cheat_caller_address(c, alice());
+    let actual = d(c).open_packs_batch(PACK_DEGEN, 1, 7);
+    assert(actual.len() == 5, 'len');
+    for i in 0..5_usize {
+        assert(*actual.at(i) == *predicted.at(i), 'pull mismatch');
+    }
+}
+
+#[test]
+fn exploit_poc_forge_rng_precomputable() {
+    // [EXPLOIT-POC][MEDIUM] Same entropy source for Forge: recipe-3 minority project / shape picks
+    // are fully predictable, so players only submit favourable forges.
+    let c = deploy_default();
+    let a = encode_badge_id(5, 0, 2);
+    let b = encode_badge_id(5, 1, 2);
+    seed_badge(c, alice(), a, 2);
+    seed_badge(c, alice(), b, 1);
+    let tx_hash = 0xf0f0;
+    start_cheat_transaction_hash(c, tx_hash);
+    let entropy = poseidon_hash_span(array![(SEASON_START + 100).into(), tx_hash, 0].span());
+    let predicted = resolve_forge_recipe(a, a, b, entropy, alice().into(), 0).output_badge_id;
+    start_cheat_caller_address(c, alice());
+    assert(d(c).forge_badges(a, a, b) == predicted, 'forge predicted');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn exploit_poc_revert_reroll_player_contract_rerolls_for_free() {
+    // [EXPLOIT-POC][HIGH] A player *contract* opens a pack and panics unless the pull is rare.
+    // Reverted txs keep the pack (and INK) intact; only gas is paid per reroll.
+    let c = deploy_default();
+    let class = declare("RerollPlayer").unwrap().contract_class();
+    let (p, _) = class.deploy(@array![]).unwrap();
+    IRerollPlayerDispatcher { contract_address: p }.prepare(c);
+    let safe = IRerollPlayerSafeDispatcher { contract_address: p };
+
+    let mut attempts: u32 = 0;
+    let mut won = false;
+    let mut h: felt252 = 1;
+    while attempts < 400 && !won {
+        start_cheat_transaction_hash(c, h);
+        attempts += 1;
+        match safe.open_or_revert(3) { // >= 3 rare (T4 / wildcard) badges in one Explorer pack
+            Result::Ok(_) => { won = true; },
+            Result::Err(_) => {},
+        }
+        h += 1;
+    }
+    assert(won, 'no jackpot within 400 rerolls');
+    assert(attempts > 1, 'needed at least one reroll');
+    let snap = d(c).get_player_snapshot(p);
+    assert(snap.pack_stash.explorer_packs == 0, 'exactly 1 pack consumed');
+    assert(snap.pack_stash.explorer_nonce == 1, 'failed rerolls left no trace');
+}
+
+#[test]
+#[fuzzer(runs: 128, seed: 0xb1a5)]
+fn fuzz_gacha_bias_never_changes_skeleton(
+    entropy: felt252, player: felt252, nonce: u32, pack_sel: u8, bias_a: u8, bias_b: u8,
+) {
+    let pack_type = pack_sel % 3;
+    let (ba, bb) = if pack_type == PACK_EXPLORER {
+        (bias_a % 4, bias_b % 4)
+    } else if pack_type == PACK_DEGEN {
+        (bias_a % 16, bias_b % 16)
+    } else {
+        (NONE_BIAS, NONE_BIAS)
+    };
+    let sk = expand_pack_skeletons(entropy, player, pack_type, nonce);
+    for i in 0..5_usize {
+        let s = *sk.at(i);
+        let ia = resolve_skeleton_badge_id(s, pack_type, ba);
+        let ib = resolve_skeleton_badge_id(s, pack_type, bb);
+        let inone = resolve_skeleton_badge_id(s, pack_type, NONE_BIAS);
+        let (ta, pa, sa) = decode_badge_id(ia);
+        let (tb, _, _) = decode_badge_id(ib);
+        let (tn, _, _) = decode_badge_id(inone);
+        assert(ta == tb && tb == tn, 'bias changed tier');
+        assert(is_wildcard_id(ia) == is_wildcard_id(ib), 'bias changed wildcard');
+        assert(ta >= 2, 'T1 dropped from pack');
+        if pack_type == PACK_EXPLORER {
+            assert(ta >= 4, 'explorer tier range');
+        } else if pack_type == PACK_ADVENTURER {
+            assert(ta >= 3, 'adventurer tier range');
+        }
+        if !s.is_wildcard && s.bias_hit {
+            if pack_type == PACK_DEGEN {
+                assert(pa == ba, 'degen bias hit');
+            } else if pack_type == PACK_EXPLORER {
+                assert(sa == ba, 'explorer bias hit');
+            }
+        }
+        if !s.is_wildcard && !s.bias_hit && pack_type == PACK_DEGEN {
+            assert(pa != ba, 'bias miss leaked bias');
+        }
+    }
+}
+
+#[test]
+fn adv_onchain_bias_invariance_same_tx() {
+    // Same player / tx / timestamp on two deployments: changing Degen bias never alters tiers or
+    // wildcard positions on-chain.
+    let c1 = deploy_default();
+    let c2 = deploy_default();
+    seed_stash(c1, alice(), 0, 0, 20);
+    seed_stash(c2, alice(), 0, 0, 20);
+    start_cheat_transaction_hash(c1, 0xabc);
+    start_cheat_transaction_hash(c2, 0xabc);
+    start_cheat_caller_address(c1, alice());
+    start_cheat_caller_address(c2, alice());
+    let a = d(c1).open_packs_batch(PACK_DEGEN, 20, 3);
+    let b = d(c2).open_packs_batch(PACK_DEGEN, 20, 11);
+    assert(a.len() == 100 && b.len() == 100, 'len');
+    for i in 0..100_usize {
+        let (ta, _, _) = decode_badge_id(*a.at(i));
+        let (tb, _, _) = decode_badge_id(*b.at(i));
+        assert(ta == tb, 'tier drift');
+        assert(is_wildcard_id(*a.at(i)) == is_wildcard_id(*b.at(i)), 'wildcard drift');
+    }
+}
+
+#[test]
+#[fuzzer(runs: 128, seed: 0xf09e)]
+fn fuzz_forge_valid_recipes_respect_inheritance(
+    entropy: felt252, tier_sel: u8, recipe_sel: u8, pa: u8, pb: u8, s1: u8, s2: u8, s3: u8, pos: u8,
+) {
+    let tier = 2 + tier_sel % 4;
+    let p = pa % 16;
+    let recipe = recipe_sel % 3;
+    let (x1, x2, x3) = (s1 % 4, s2 % 4, s3 % 4);
+    let (b1, b2, b3) = if recipe == 0 {
+        (encode_badge_id(tier, p, x1), encode_badge_id(tier, p, x2), encode_badge_id(tier, p, x3))
+    } else if recipe == 1 {
+        let wc = encode_badge_id(tier, WILDCARD_PROJECT, WILDCARD_SHAPE);
+        let r1 = encode_badge_id(tier, p, x1);
+        let r2 = encode_badge_id(tier, p, x2);
+        let k = pos % 3;
+        if k == 0 {
+            (wc, r1, r2)
+        } else if k == 1 {
+            (r1, wc, r2)
+        } else {
+            (r1, r2, wc)
+        }
+    } else {
+        let q = (p + 1 + pb % 15) % 16;
+        let maj = encode_badge_id(tier, p, x1);
+        let min = encode_badge_id(tier, q, x1);
+        let k = pos % 3;
+        if k == 0 {
+            (min, maj, maj)
+        } else if k == 1 {
+            (maj, min, maj)
+        } else {
+            (maj, maj, min)
+        }
+    };
+    let res = resolve_forge_recipe(b1, b2, b3, entropy, 0x1, 0);
+    let (to, po, so) = decode_badge_id(res.output_badge_id);
+    assert(to == tier - 1 && res.target_tier == tier - 1, 'target tier');
+    assert(res.ink_cost == get_forge_cost(tier), 'cost');
+    assert(!is_wildcard_id(res.output_badge_id), 'forge minted wildcard');
+    if recipe == 0 {
+        assert(po == p && (so == x1 || so == x2 || so == x3), 'recipe1 inheritance');
+    } else if recipe == 1 {
+        assert(po == p && (so == x1 || so == x2), 'recipe2 inheritance');
+    } else {
+        let q = (p + 1 + pb % 15) % 16;
+        assert(so == x1 && (po == p || po == q), 'recipe3 inheritance');
+    }
+}
+
+#[test]
+#[fuzzer(runs: 64, seed: 0xb0b)]
+#[feature("safe_dispatcher")]
+fn fuzz_buy_packs_conservation(pack_type: u8, count: u32, raw_ink: u64) {
+    let c = deploy_default();
+    let ink = raw_ink % 20_000;
+    let pt = pack_type % 5; // include 2 invalid types
+    let cnt = count % 24;
+    seed_ink(c, alice(), ink);
+    let stash_before = raw(c, stash_slot(alice()));
+    start_cheat_caller_address(c, alice());
+    let res = sd(c).buy_packs(pt, cnt);
+    let valid_shape = pt < 3 && cnt >= 1 && cnt <= 20;
+    let cost: u64 = if pt < 3 {
+        get_pack_cost(pt) * cnt.into()
+    } else {
+        0
+    };
+    match res {
+        Result::Ok(_) => {
+            assert(valid_shape && ink >= cost, 'unexpected success');
+            assert(ink_of(c, alice()) == ink - cost, 'ink conservation');
+            let s = d(c).get_player_snapshot(alice()).pack_stash;
+            let got = s.explorer_packs + s.adventurer_packs + s.degen_packs;
+            assert(got == cnt, 'pack conservation');
+        },
+        Result::Err(_) => {
+            assert(!(valid_shape && ink >= cost), 'unexpected revert');
+            assert(ink_of(c, alice()) == ink, 'ink leaked');
+            assert(raw(c, stash_slot(alice())) == stash_before, 'stash leaked');
+        },
+    }
+}
+
+#[test]
+#[fuzzer(runs: 64, seed: 0x0b1a)]
+#[feature("safe_dispatcher")]
+fn fuzz_open_packs_type_bias_validation(pack_type: u8, bias: u8) {
+    let c = deploy_default();
+    seed_stash(c, alice(), 1, 1, 1);
+    let before = raw(c, stash_slot(alice()));
+    start_cheat_caller_address(c, alice());
+    let res = sd(c).open_packs_batch(pack_type, 1, bias);
+    let ok = pack_type < 3
+        && (bias == NONE_BIAS
+            || (pack_type == PACK_EXPLORER && bias < 4)
+            || (pack_type == PACK_DEGEN && bias < 16));
+    match res {
+        Result::Ok(ids) => {
+            assert(ok, 'unexpected success');
+            assert(ids.len() == 5, 'five pulls');
+            for id in ids.span() {
+                assert(*id < 325 && *id >= 64, 'invalid / T1 pull');
+            }
+        },
+        Result::Err(_) => {
+            assert(!ok, 'unexpected revert');
+            assert(raw(c, stash_slot(alice())) == before, 'stash leaked');
+        },
+    }
+}
+
+#[test]
+#[fuzzer(runs: 128, seed: 0x3e41)]
+fn fuzz_merkle_proof_tamper_detection(mult: u16, ink: u64, sibling: felt252, flip: felt252) {
+    let evm = vec_evm();
+    let leaf = compute_eligibility_leaf(evm, mult, ink, 1, 2, 3);
+    let root = sorted_pair(leaf, sibling);
+    let proof = array![sibling];
+    assert(verify_poseidon_merkle_proof(leaf, proof.span(), root), 'valid proof');
+    if flip != 0 {
+        let bad = array![sibling + flip];
+        assert(!verify_poseidon_merkle_proof(leaf, bad.span(), root), 'tampered sibling');
+        assert(!verify_poseidon_merkle_proof(leaf + flip, proof.span(), root), 'tampered leaf');
+    }
+    let other = compute_eligibility_leaf(evm, mult, ink + 1, 1, 2, 3);
+    assert(!verify_poseidon_merkle_proof(other, proof.span(), root), 'tampered starter ink');
+}

@@ -45,12 +45,12 @@
 * `src/store/useQuestStore.ts` — Daily/weekly bounties and prioritized HUD toast deferral queue.
 * `src/store/useFeedStore.ts` — In-memory live public ticker feed.
 * `src/components/BadgeCard.tsx` — Universal badge renderer across Inventory, Forge, Gacha, and Showcase.
-* `contracts/` — Pure Cairo 2 `LootShowcase` contract (`types.cairo`, `synergy.cairo`, `gacha.cairo`, `forge.cairo`, `alignment.cairo`, `loot_showcase.cairo`, 31 `snforge` tests).
+* `contracts/` — Pure Cairo 2 `LootShowcase` contract (`types.cairo`, `synergy.cairo`, `gacha.cairo`, `forge.cairo`, `alignment.cairo`, `loot_showcase.cairo`, 87 `snforge` tests across `test_loot_showcase.cairo` and `test_adversarial.cairo`).
 * `src/lib/starknet/` — Starknet Sepolia config (`config.ts`, `deployment.json`, `abi.json`), badge codec (`badgeCodec.ts`), EVM `personal_sign` deterministic session wallet (`evmSessionWallet.ts`), Starknet wallet linking (`starknetWallet.ts`), coalescing multicall queue (`txQueue.ts`), and `onchainAdapter.ts`.
 * `src/components/starknet/StarknetTxToast.tsx` — Non-blocking Sepolia transaction status toast (auto-dismisses confirmed in `3500ms`; hides non-error toasts during active pack reveals).
 * `src/store/useChainStore.ts` — Isolated `Local Sandbox` ↔ `Starknet Sepolia` mode switcher, EVM session wallet state, and client-side Sepolia tutorial progress.
 * `public/eligibility-proofs/` & `public/starknet-eligibility-proofs/` — Prefix-sharded static Poseidon Merkle proofs for EVM and Starknet alignment lanes.
-* `scripts/` — `generate-merkle.mjs` (Poseidon Merkle tree parity with `alignment.cairo`), `eligibility-input.json`, `starknet-eligibility-input.json`, `deploy-sepolia.mjs`, `deploy-qa-starknet-wallets.mjs`, `set-merkle-root.mjs`, `verify-paymaster-ux.mjs`, and `verify-fast-onchain.mjs`.
+* `scripts/` — `generate-merkle.mjs` (Poseidon Merkle tree parity with `alignment.cairo`), `eligibility-input.json`, `starknet-eligibility-input.json`, `deploy-sepolia.mjs`, `deploy-qa-starknet-wallets.mjs`, `set-merkle-root.mjs`, `verify-paymaster-ux.mjs`, `verify-fast-onchain.mjs`, and `probe-sepolia-defenses.mjs`.
 * `indexer/` — Alchemy + `viem` multi-chain wallet activity indexer (currently Loot + mLoot, ready for expanded Loot derivative scoring & Poseidon Merkle export).
 
 ---
@@ -71,11 +71,16 @@
       * **AVNU Paymaster & Fast-Lane Onchain UX:** SNIP-29 gasless `deploy_and_invoke`/`invoke` sponsorship with Self-Funded STRK fallback, `PRE_CONFIRMED` fast-lane receipts (`350ms`), `StarknetTxQueue` (`220ms` coalescing multicalls + atomic `buy_packs` + `open_packs_batch` barrier fusion), Cairo-exact optimistic UI with drain-only reconciliation, and `StrictMode`-safe kinetic pack wind-up.
       * **Recessed Medallion Badges & Pack Unsealing Polish:** Pure-SVG 5-pass recessed ("intruded") crest lighting (`Layer 1 Icon < Layer 2 Badge < Layer 3 Border`, pure `<mask>` inner overhang shadow, zero `<filter>`), sculpted metallic bezel + stepped inner seam, T3+ filigree (bare T4 ring removed), minted `AGLD` coin emblem, inverted-mask luminous foil crack + unboxed conic god-rays, and boosted breach particles with secondary aftershock wave.
       * **Testnet Time Controls:** Production `SECONDS_PER_DAY = 86400` + per-player `testnet_advance_days(days)` helper wired to DevPanel (`+1 Day`, `+5 Days`, `Jump to Day 50`).
+      * **Chunk 1 Contract Hardening & Post-Season Lifecycle (local, pending redeploy):**
+        * Independent adversarial audit (`87` `snforge` tests incl. `test_adversarial.cairo` + `104/104` read-only `scripts/probe-sepolia-defenses.mjs`).
+        * Fixed **H-01** (`reentrancy_locked` guard + CEI + Merkle-before-SRC6 in `align_starknet_wallet`), **L-01** (249-byte domain-bound EIP-191 v2 binding `Player`/`Contract`/`Chain` with exact Cairo↔TS parity), **L-02** (zero-owner check, `MAX_STARTER_INK = 10000`, `MAX_STARTER_PACKS = 20`, root update events, two-step `transfer_ownership`/`accept_ownership`), and **L-04** (Season-week `(day - 1) / 7` rolling streak across Cairo + frontend stores).
+        * Implemented 3-phase lifecycle: Season Days 1–50 (badges tradable), Post-Season Days 51–57 (`POST_SEASON_DURATION_SECS = 7 * 86400`: core gameplay & ERC-1155 badge transfers freeze, `inscribe_slot` costs `0 INK`, new `swap_showcase_slots` 0 INK rearrangement), and explicit `mint_showcase()` (unlocks Day 50+, freezes edits, enables `transfer_showcase`).
       * **Mainnet Pre-Flight Reminders:** Remove `testnet_advance_days` / `player_day_offsets`, drop `inlining-strategy = "avoid"` in `contracts/Scarb.toml`, and add `uri`/`token_uri` + SRC-5 delegation to a separate stateless `ShowcaseSvgRenderer` contract.
 * **Pending:**
-  * **Contract Adversarial Audit & Fuzzing (Next):** `contracts/tests/test_adversarial.cairo` (`snforge` fuzz + invalid-data + malicious `SRC6` reentrancy tests) and read-only Sepolia calldata probe (`scripts/probe-sepolia-defenses.mjs`).
-  * **UI Polish Pass:** Fix white disabled `Open 10x`/`50x` buttons on `UnsealAltar.tsx`, clarify DevPanel Sepolia time-control notice, and polish screens to match the updated badges and packs.
-  * **Economy Validation & Mainnet Polish:** Monte Carlo 50-day validation (`monte-carlo/`), separate stateless Pure Cairo `ShowcaseSvgRenderer` (`uri` / `token_uri`), and Starknet Mainnet deployment.
+  * **Chunk 2 — RNG Hardening (H-02, Next):** Stateless Stark-curve ECVRF Commit–Reveal + permissionless 10-block `get_block_hash_syscall` fallback (for packs & random forge outcomes), invert the remaining 3 `exploit_poc_*` RNG tests in `test_adversarial.cairo`, and wire frontend `PackOpeningStage` / `Forge` / `txQueue`.
+  * **Chunk 3 — Marketplace Compliance, Onchain Renderer & Sepolia Redeploy (L-03):** Standard ERC-1155/721 events & `SRC-5` (`approve`/`transfer_from`, `TransferSingle`/`Transfer` on mints/burns), separate stateless Pure Cairo `ShowcaseSvgRenderer` (`uri`/`token_uri`), Sepolia redeploy, and re-run `scripts/probe-sepolia-defenses.mjs`.
+  * **Chunk 4 — UI Polish Pass & Non-Custodial Mid-Season Trading UI:** Fix white disabled `Open 10x`/`50x` buttons on `UnsealAltar.tsx`, clarify DevPanel Sepolia notice, polish screens to match recessed badges/packs, and build non-custodial badge trading UI.
+  * **Economy Validation & Mainnet Pre-Flight:** Monte Carlo 50-day validation (`monte-carlo/`), evaluate mainnet M-01 Sybil gating on Calendar Wildcards/Packs, remove `testnet_advance_days` / `player_day_offsets`, drop `inlining-strategy = "avoid"`, and deploy to Starknet Mainnet.
 
 ---
 

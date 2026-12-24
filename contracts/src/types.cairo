@@ -15,11 +15,15 @@ pub const PACK_ADVENTURER: u8 = 1;
 pub const PACK_DEGEN: u8 = 2;
 
 pub const SEASON_DAYS: u8 = 50;
+pub const POST_SEASON_DAYS: u8 = 7;
 pub const CALENDAR_DAYS: u8 = 40;
 pub const SECONDS_PER_DAY: u64 = 86400;
 pub const SEASON_DURATION_SECS: u64 = 50 * 86400;
+pub const POST_SEASON_DURATION_SECS: u64 = 7 * 86400;
 pub const DEFAULT_HOLDER_MULT_BPS: u16 = 10000;
 pub const BASE_FAUCET_INK: u64 = 150;
+pub const MAX_STARTER_INK: u64 = 10000;
+pub const MAX_STARTER_PACKS: u32 = 20;
 
 const TWO_POW_8_U128: u128 = 0x100;
 const TWO_POW_11_U128: u128 = 0x800;
@@ -100,6 +104,20 @@ pub fn empty_showcase_grid() -> ShowcaseGrid {
         slot6: empty_slot(),
         slot7: empty_slot(),
         slot8: empty_slot(),
+    }
+}
+
+/// Computes the next Season-week rolling streak counter (Week 1 = Days 1..7, Week 2 = Days 8..14, ...).
+pub fn compute_next_season_week_streak(current_streak: u8, last_claim_day: u8, day: u8) -> u8 {
+    if last_claim_day == 0 {
+        return 1;
+    }
+    let prev_week = (last_claim_day - 1) / 7;
+    let cur_week = (day - 1) / 7;
+    if cur_week != prev_week || current_streak >= 7 {
+        1
+    } else {
+        current_streak + 1
     }
 }
 

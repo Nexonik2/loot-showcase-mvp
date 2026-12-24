@@ -6,6 +6,7 @@ import {
   DEFAULT_TUTORIAL_PROGRESS,
   INSCRIBE_SETTINGS,
   PACK_CONFIGS,
+  computeNextSeasonWeekStreak,
   getForgeCost,
   useShowcaseStore,
   type Badge,
@@ -31,7 +32,9 @@ import {
   buildClaimDailyFaucetCall,
   buildForgeBatchCall,
   buildInscribeSlotCall,
+  buildMintShowcaseCall,
   buildOpenPacksBatchCall,
+  buildSwapShowcaseSlotsCall,
   buildTestnetAdvanceDaysCall,
   deployStarknetSessionAccount,
   executeAlignEvmWallet,
@@ -76,11 +79,13 @@ export function computeOptimisticFaucetState(
     | 'claimMultiplierBonus'
     | 'holderMultBps'
     | 'slots'
-  >
+  > & { lastClaimDay?: number; currentDay?: number }
 ): Partial<ShowcaseState> {
   if (state.isDailyFaucetClaimed) return {};
 
-  const nextStreak = state.currentStreak >= 7 ? 1 : state.currentStreak + 1;
+  const curDay = state.currentDay ?? 1;
+  const lastClaim = state.lastClaimDay ?? 0;
+  const nextStreak = computeNextSeasonWeekStreak(state.currentStreak, lastClaim, curDay);
   const streakBonusPct = Math.min(60, nextStreak * 10);
   const holderBps = state.holderMultBps || 10000;
   const calendarBoostPct = Math.round((state.claimMultiplierBonus || 0) * 100);
@@ -91,6 +96,7 @@ export function computeOptimisticFaucetState(
 
   return {
     inkBalance: state.inkBalance + faucetBase + claimableYield,
+    lastClaimDay: curDay,
     currentStreak: nextStreak,
     isDailyFaucetClaimed: true,
   };
@@ -175,12 +181,14 @@ export function computeOptimisticBuyPacksState(
 }
 
 export function computeOptimisticInscribeState(
-  state: Pick<ShowcaseState, 'inkBalance' | 'badges' | 'slots' | 'unseenBadgeIds'>,
+  state: Pick<ShowcaseState, 'inkBalance' | 'badges' | 'slots' | 'unseenBadgeIds'> & {
+    currentDay?: number;
+  },
   slotId: number,
   badge: Badge
 ): Partial<ShowcaseState> {
   if (badge.projectId === 'wildcard' || badge.shape === 'wildcard') return {};
-  const cost = INSCRIBE_SETTINGS.calculateCost(badge.tier);
+  const cost = (state.currentDay ?? 1) > 50 ? 0 : INSCRIBE_SETTINGS.calculateCost(badge.tier);
   if (state.inkBalance < cost) return {};
 
   const updatedBadges = { ...state.badges };
@@ -266,6 +274,7 @@ const EMPTY_ONCHAIN_STATE: Parameters<
 >[0] = {
   inkBalance: 0,
   currentDay: 1,
+  lastClaimDay: 0,
   calendarProgress: 1,
   claimedCalendarDays: [],
   currentStreak: 0,
@@ -328,6 +337,7 @@ function snapshotSandboxBeforeSepolia() {
   const snapshot = {
     inkBalance: s.inkBalance,
     currentDay: s.currentDay,
+    lastClaimDay: s.lastClaimDay,
     calendarProgress: s.calendarProgress,
     claimedCalendarDays: s.claimedCalendarDays,
     currentStreak: s.currentStreak,
@@ -380,6 +390,7 @@ export interface ChainState {
   isAligned: boolean;
   isEvmAligned: boolean;
   isStarknetAligned: boolean;
+  isShowcaseMinted: boolean;
   linkedStarknetWallet: string | null;
   linkedStarknetWalletKind: 'injected' | 'qa' | null;
   linkedStarknetWalletName: string | null;
@@ -441,6 +452,8 @@ export interface ChainState {
     opts?: { deterministicOutputs?: Badge[] }
   ) => Promise<Badge[]>;
   onchainInscribeSlot: (slotId: number, badge: Badge) => Promise<boolean>;
+  onchainSwapShowcaseSlots: (slotA: number, slotB: number) => Promise<boolean>;
+  onchainMintShowcase: () => Promise<boolean>;
   onchainTestnetAdvanceDays: (days: number) => Promise<boolean>;
 }
 
@@ -576,6 +589,7 @@ export const useChainStore = create<ChainState>()(
       isAligned: false,
       isEvmAligned: false,
       isStarknetAligned: false,
+      isShowcaseMinted: false,
       linkedStarknetWallet: null,
       linkedStarknetWalletKind: null,
       linkedStarknetWalletName: null,
@@ -711,6 +725,7 @@ export const useChainStore = create<ChainState>()(
           isAligned: false,
           isEvmAligned: false,
           isStarknetAligned: false,
+          isShowcaseMinted: false,
           linkedStarknetWallet: null,
           linkedStarknetWalletKind: null,
           linkedStarknetWalletName: null,
@@ -802,6 +817,7 @@ export const useChainStore = create<ChainState>()(
               isAligned: payload.aligned,
               isEvmAligned: payload.evmAligned,
               isStarknetAligned: payload.starknetAligned,
+              isShowcaseMinted: payload.showcaseMinted,
               holderMultBps: payload.holderMultBps,
               sepoliaTutorialProgress: mergeSepoliaTutorialFromPayload(
                 { ...DEFAULT_TUTORIAL_PROGRESS, ...state.sepoliaTutorialProgress },
@@ -1355,7 +1371,7 @@ export const useChainStore = create<ChainState>()(
         if (badge.projectId === 'wildcard' || badge.shape === 'wildcard') return false;
 
         const showcase = useShowcaseStore.getState();
-        const cost = INSCRIBE_SETTINGS.calculateCost(badge.tier);
+        const cost = showcase.currentDay > 50 ? 0 : INSCRIBE_SETTINGS.calculateCost(badge.tier);
         if (showcase.inkBalance < cost) return false;
 
         showcase.applyOptimisticChainUpdate((state) =>
@@ -1376,6 +1392,47 @@ export const useChainStore = create<ChainState>()(
             label: `Slot #${slotId} inscribed`,
             calls: [buildInscribeSlotCall(slotId, badge)],
             coalesce: true,
+          })
+          .catch(() => {
+            // Rollback and error toast handled by txQueue.onBatchError
+          });
+
+        return true;
+      },
+
+      onchainSwapShowcaseSlots: async (slotA, slotB) => {
+        if (!validateGameplayGuard()) return false;
+        if (slotA < 1 || slotA > 8 || slotB < 1 || slotB > 8 || slotA === slotB) return false;
+
+        useShowcaseStore.getState().swapShowcaseSlots(slotA, slotB);
+        set({ lastError: null });
+
+        void getTxQueue()
+          .enqueue({
+            id: `swap-${slotA}-${slotB}-${Date.now()}`,
+            label: `Swapped Slots #${slotA} & #${slotB}`,
+            calls: [buildSwapShowcaseSlotsCall(slotA, slotB)],
+            coalesce: true,
+          })
+          .catch(() => {
+            // Rollback and error toast handled by txQueue.onBatchError
+          });
+
+        return true;
+      },
+
+      onchainMintShowcase: async () => {
+        if (!validateGameplayGuard()) return false;
+        if (get().isShowcaseMinted) return false;
+
+        set({ isShowcaseMinted: true, lastError: null });
+
+        void getTxQueue()
+          .enqueue({
+            id: `mint-showcase-${Date.now()}`,
+            label: 'Showcase NFT minted',
+            calls: [buildMintShowcaseCall()],
+            coalesce: false,
           })
           .catch(() => {
             // Rollback and error toast handled by txQueue.onBatchError

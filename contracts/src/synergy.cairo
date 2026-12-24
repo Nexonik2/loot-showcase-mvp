@@ -61,6 +61,37 @@ pub fn calculate_claimable_yield(grid: ShowcaseGrid) -> u64 {
     total_x4 / 4
 }
 
+pub fn get_showcase_slot(grid: ShowcaseGrid, slot_id: u8) -> ShowcaseSlot {
+    assert(slot_id >= 1 && slot_id <= 8, 'Invalid showcase slot id');
+    if slot_id == 1 {
+        grid.slot1
+    } else if slot_id == 2 {
+        grid.slot2
+    } else if slot_id == 3 {
+        grid.slot3
+    } else if slot_id == 4 {
+        grid.slot4
+    } else if slot_id == 5 {
+        grid.slot5
+    } else if slot_id == 6 {
+        grid.slot6
+    } else if slot_id == 7 {
+        grid.slot7
+    } else {
+        grid.slot8
+    }
+}
+
+pub fn swap_showcase_slots_in_grid(grid: ShowcaseGrid, slot_a: u8, slot_b: u8) -> ShowcaseGrid {
+    assert(slot_a >= 1 && slot_a <= 8, 'Invalid showcase slot id');
+    assert(slot_b >= 1 && slot_b <= 8, 'Invalid showcase slot id');
+    assert(slot_a != slot_b, 'Cannot swap identical slots');
+    let a = get_showcase_slot(grid, slot_a);
+    let b = get_showcase_slot(grid, slot_b);
+    let next = set_showcase_slot(grid, slot_a, b);
+    set_showcase_slot(next, slot_b, a)
+}
+
 pub fn set_showcase_slot(grid: ShowcaseGrid, slot_id: u8, slot: ShowcaseSlot) -> ShowcaseGrid {
     assert(slot_id >= 1 && slot_id <= 8, 'Invalid showcase slot id');
     let mut next = grid;

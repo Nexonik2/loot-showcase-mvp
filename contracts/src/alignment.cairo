@@ -50,33 +50,68 @@ fn pack_le_u64(bytes: Span<u8>, offset: usize, len: usize) -> u64 {
     word
 }
 
-/// Computes the standard EIP-191 Ethereum Signed Message hash for binding `starknet_player`
-/// (`"\x19Ethereum Signed Message:\n90Loot Showcase Alignment:0x" + 64-hex(starknet_player)` = 118 bytes).
-pub fn compute_alignment_msg_hash(starknet_player: ContractAddress) -> u256 {
-    let mut words: Array<u64> = array![
-        0x7565726568744519_u64, // "\x19Ethereu"
-        0x64656e676953206d_u64, // "m Signed"
-        0x6567617373654d20_u64, // " Message"
-        0x746f6f4c30390a3a_u64, // ":\n90Loot"
-        0x736163776f685320_u64, // " Showcas"
-        0x6d6e67696c412065_u64, // "e Alignm"
+fn append_bytes(ref out: Array<u8>, src: Span<u8>) {
+    let mut i: usize = 0;
+    while i < src.len() {
+        out.append(*src.at(i));
+        i += 1;
+    }
+}
+
+/// Computes the domain-bound EIP-191 Ethereum Signed Message hash (v2):
+/// Prefix (29 bytes): "\x19Ethereum Signed Message:\n249"
+/// Message (249 bytes):
+/// "Loot Showcase Alignment v2\nPlayer:0x<64>\nContract:0x<64>\nChain:0x<64>"
+/// Total payload: 278 bytes (34 full LE u64 words + 6 remainder bytes).
+pub fn compute_alignment_msg_hash(
+    starknet_player: ContractAddress, contract: ContractAddress, chain_id: felt252,
+) -> u256 {
+    let mut bytes: Array<u8> = array![];
+
+    // "\x19Ethereum Signed Message:\n249" (29 bytes)
+    let prefix: Array<u8> = array![
+        0x19, 0x45, 0x74, 0x68, 0x65, 0x72, 0x65, 0x75, 0x6d, 0x20, 0x53, 0x69, 0x67, 0x6e, 0x65,
+        0x64, 0x20, 0x4d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x3a, 0x0a, 0x32, 0x34, 0x39,
     ];
+    append_bytes(ref bytes, prefix.span());
 
-    let val_felt: felt252 = starknet_player.into();
-    let val_u256: u256 = val_felt.into();
+    // "Loot Showcase Alignment v2\nPlayer:0x" (36 bytes)
+    let header_player: Array<u8> = array![
+        0x4c, 0x6f, 0x6f, 0x74, 0x20, 0x53, 0x68, 0x6f, 0x77, 0x63, 0x61, 0x73, 0x65, 0x20, 0x41,
+        0x6c, 0x69, 0x67, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x20, 0x76, 0x32, 0x0a, 0x50, 0x6c, 0x61,
+        0x79, 0x65, 0x72, 0x3a, 0x30, 0x78,
+    ];
+    append_bytes(ref bytes, header_player.span());
+    let player_u256: u256 = Into::<ContractAddress, felt252>::into(starknet_player).into();
+    append_u128_hex_32(ref bytes, player_u256.high);
+    append_u128_hex_32(ref bytes, player_u256.low);
 
-    // Remaining 70 bytes: "ent:0x" (6 bytes) + 32 hex bytes(high) + 32 hex bytes(low)
-    let mut tail: Array<u8> = array![0x65, 0x6e, 0x74, 0x3a, 0x30, 0x78];
-    append_u128_hex_32(ref tail, val_u256.high);
-    append_u128_hex_32(ref tail, val_u256.low);
+    // "\nContract:0x" (12 bytes)
+    let header_contract: Array<u8> = array![
+        0x0a, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x61, 0x63, 0x74, 0x3a, 0x30, 0x78,
+    ];
+    append_bytes(ref bytes, header_contract.span());
+    let contract_u256: u256 = Into::<ContractAddress, felt252>::into(contract).into();
+    append_u128_hex_32(ref bytes, contract_u256.high);
+    append_u128_hex_32(ref bytes, contract_u256.low);
 
-    let span = tail.span();
+    // "\nChain:0x" (9 bytes)
+    let header_chain: Array<u8> = array![0x0a, 0x43, 0x68, 0x61, 0x69, 0x6e, 0x3a, 0x30, 0x78];
+    append_bytes(ref bytes, header_chain.span());
+    let chain_u256: u256 = chain_id.into();
+    append_u128_hex_32(ref bytes, chain_u256.high);
+    append_u128_hex_32(ref bytes, chain_u256.low);
+
+    assert(bytes.len() == 278, 'Bad EIP-191 payload length');
+
+    let span = bytes.span();
+    let mut words: Array<u64> = array![];
     let mut wi: usize = 0;
-    while wi < 8 {
+    while wi < 34 {
         words.append(pack_le_u64(span, wi * 8, 8));
         wi += 1;
     }
-    let last_word = pack_le_u64(span, 64, 6);
+    let last_word = pack_le_u64(span, 272, 6);
 
     // cairo_keccak returns little-endian u256; reverse words/bytes into big-endian for verify_eth_signature
     let le = cairo_keccak(ref words, last_word, 6);
@@ -88,11 +123,13 @@ pub fn compute_alignment_msg_hash(starknet_player: ContractAddress) -> u256 {
 pub fn verify_evm_alignment_signature(
     evm_address: EthAddress,
     starknet_player: ContractAddress,
+    contract: ContractAddress,
+    chain_id: felt252,
     sig_r: u256,
     sig_s: u256,
     y_parity: bool,
 ) {
-    let msg_hash = compute_alignment_msg_hash(starknet_player);
+    let msg_hash = compute_alignment_msg_hash(starknet_player, contract, chain_id);
     let signature = Signature { r: sig_r, s: sig_s, y_parity };
     verify_eth_signature(msg_hash, signature, evm_address);
 }

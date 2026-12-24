@@ -562,13 +562,55 @@ describe('3. Cairo-exact optimistic helpers (zero Sandbox tutorial leakage)', ()
     const wrapped = chainStoreMod.computeOptimisticFaucetState({
       inkBalance: 0,
       currentStreak: 7,
+      lastClaimDay: 7,
+      currentDay: 8,
       isDailyFaucetClaimed: false,
       claimMultiplierBonus: 0,
       holderMultBps: 10000,
       slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
     });
     assert.equal(wrapped.currentStreak, 1);
+    assert.equal(wrapped.lastClaimDay, 8);
     assert.equal(wrapped.inkBalance, 165);
+
+    const sameWeek = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 1,
+      lastClaimDay: 1,
+      currentDay: 5,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 10000,
+      slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
+    });
+    assert.equal(sameWeek.currentStreak, 2);
+    assert.equal(sameWeek.lastClaimDay, 5);
+
+    const crossWeek = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 2,
+      lastClaimDay: 5,
+      currentDay: 8,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 10000,
+      slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
+    });
+    assert.equal(crossWeek.currentStreak, 1);
+    assert.equal(crossWeek.lastClaimDay, 8);
+
+    const longGap = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 3,
+      lastClaimDay: 1,
+      currentDay: 30,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 10000,
+      slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
+    });
+    assert.equal(longGap.currentStreak, 1);
+    assert.equal(longGap.lastClaimDay, 30);
   });
 
   it('computes calendar, buy, inscribe, forge, open, and advance states without tutorial bonuses', () => {

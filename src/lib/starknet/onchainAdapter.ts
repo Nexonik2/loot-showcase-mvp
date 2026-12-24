@@ -43,6 +43,7 @@ import type { StarknetEligibilityEntry } from './starknetWallet';
 export interface OnchainHydrationPayload {
   inkBalance: number;
   currentDay: number;
+  lastClaimDay: number;
   calendarProgress: number;
   claimedCalendarDays: number[];
   currentStreak: number;
@@ -52,6 +53,7 @@ export interface OnchainHydrationPayload {
   aligned: boolean;
   evmAligned: boolean;
   starknetAligned: boolean;
+  showcaseMinted: boolean;
   unopenedPacks: Record<PackType, number>;
   traits: { shiny?: boolean };
   slots: Record<number, Badge | null>;
@@ -756,6 +758,7 @@ export async function fetchOnchainPlayerData(
       calendar_claimed_mask: bigint | number;
       shiny: boolean;
       aligned: boolean;
+      showcase_minted?: boolean;
       starknet_aligned?: boolean;
     };
     showcase: RawShowcaseGrid;
@@ -792,6 +795,7 @@ export async function fetchOnchainPlayerData(
   return {
     inkBalance: Number(snap.state.ink_balance ?? 0),
     currentDay,
+    lastClaimDay,
     calendarProgress: Math.min(40, currentDay),
     claimedCalendarDays: unpackClaimedCalendarDays(BigInt(snap.state.calendar_claimed_mask ?? 0)),
     currentStreak: Number(snap.state.current_streak ?? 0),
@@ -801,6 +805,7 @@ export async function fetchOnchainPlayerData(
     aligned: evmAligned || starknetAligned,
     evmAligned,
     starknetAligned,
+    showcaseMinted: Boolean(snap.state.showcase_minted),
     unopenedPacks: {
       explorer: Number(snap.pack_stash.explorer_packs ?? 0),
       adventurer: Number(snap.pack_stash.adventurer_packs ?? 0),
@@ -922,6 +927,14 @@ export function buildForgeBatchCall(trios: ReadonlyArray<ReadonlyArray<Badge>>):
 export function buildInscribeSlotCall(slotId: number, badge: Badge): ContractCallSpec {
   const badgeId = encodeBadgeId(badge.tier, badge.projectId, badge.shape);
   return { method: 'inscribe_slot', args: [slotId, badgeId] };
+}
+
+export function buildSwapShowcaseSlotsCall(slotA: number, slotB: number): ContractCallSpec {
+  return { method: 'swap_showcase_slots', args: [slotA, slotB] };
+}
+
+export function buildMintShowcaseCall(): ContractCallSpec {
+  return { method: 'mint_showcase', args: [] };
 }
 
 export function buildTestnetAdvanceDaysCall(days: number): ContractCallSpec {

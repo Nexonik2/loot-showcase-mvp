@@ -69,6 +69,26 @@ export const INSCRIBE_SETTINGS = {
   calculateCost: (tier: number): number => Math.max(0, 10 * (6 - tier)),
 } as const;
 
+/**
+ * Season-week rolling streak (matches Cairo `types.cairo::compute_next_season_week_streak`).
+ * Week 1 = Days 1..7, Week 2 = Days 8..14, etc.
+ */
+export function computeNextSeasonWeekStreak(
+  currentStreak: number,
+  lastClaimDay: number,
+  currentDay: number
+): number {
+  if (lastClaimDay <= 0) {
+    return 1;
+  }
+  const prevWeek = Math.floor((lastClaimDay - 1) / 7);
+  const curWeek = Math.floor((currentDay - 1) / 7);
+  if (curWeek !== prevWeek || currentStreak >= 7) {
+    return 1;
+  }
+  return currentStreak + 1;
+}
+
 export const FORGE_SETTINGS = {
   BASE_COST: 100,
   COST_MULTIPLIER: 1.1,
@@ -175,6 +195,7 @@ export interface Traits {
 export interface ShowcaseState {
   inkBalance: number;
   currentDay: number;
+  lastClaimDay: number;
   calendarProgress: number;
   claimedCalendarDays: number[];
   currentStreak: number;
@@ -232,6 +253,7 @@ export interface ShowcaseState {
         ShowcaseState,
         | 'inkBalance'
         | 'currentDay'
+        | 'lastClaimDay'
         | 'calendarProgress'
         | 'claimedCalendarDays'
         | 'currentStreak'
@@ -253,6 +275,7 @@ export interface ShowcaseState {
   claimCalendarDay: (day: number) => boolean;
 
   inscribe: (slotId: number, badgeId: string) => void;
+  swapShowcaseSlots: (slotA: number, slotB: number) => boolean;
   advanceDay: () => void;
   injectInk: (amount: number) => void;
   resetSlots: () => void;
@@ -274,6 +297,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
     (set, get) => ({
       inkBalance: 0,
       currentDay: 1,
+      lastClaimDay: 0,
       calendarProgress: 1,
       claimedCalendarDays: [],
       currentStreak: 0,
@@ -375,7 +399,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
           return false;
         }
 
-        const cost = INSCRIBE_SETTINGS.calculateCost(badge.tier);
+        const cost = state.currentDay > 50 ? 0 : INSCRIBE_SETTINGS.calculateCost(badge.tier);
         if (inkBalance < cost) return false;
 
         state.inscribe(stagedSlotId, stagedBadgeId);
@@ -450,7 +474,11 @@ export const useShowcaseStore = create<ShowcaseState>()(
         const state = get();
         if (state.isDailyFaucetClaimed) return 0;
 
-        const nextStreak = state.currentStreak >= 7 ? 1 : state.currentStreak + 1;
+        const nextStreak = computeNextSeasonWeekStreak(
+          state.currentStreak,
+          state.lastClaimDay,
+          state.currentDay
+        );
         const streakBonusPercent = Math.min(60, nextStreak * 10);
         const basePayout = 150;
         const holderFactor = (state.holderMultBps || 10000) / 10000;
@@ -467,6 +495,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
 
         set({
           inkBalance: state.inkBalance + totalClaimed + stepBonus,
+          lastClaimDay: state.currentDay,
           currentStreak: nextStreak,
           isDailyFaucetClaimed: true,
           tutorialProgress: {
@@ -712,7 +741,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
             return state;
           }
 
-          cost = INSCRIBE_SETTINGS.calculateCost(badgeToInscribe.tier);
+          cost = state.currentDay > 50 ? 0 : INSCRIBE_SETTINGS.calculateCost(badgeToInscribe.tier);
           if (state.inkBalance < cost) return state;
 
           const updatedBadges = { ...state.badges };
@@ -748,6 +777,20 @@ export const useShowcaseStore = create<ShowcaseState>()(
             tier: (inscribedBadge as Badge).tier,
           });
         }
+      },
+
+      swapShowcaseSlots: (slotA, slotB) => {
+        if (slotA < 1 || slotA > 8 || slotB < 1 || slotB > 8 || slotA === slotB) {
+          return false;
+        }
+        set((state) => ({
+          slots: {
+            ...state.slots,
+            [slotA]: state.slots[slotB] ?? null,
+            [slotB]: state.slots[slotA] ?? null,
+          },
+        }));
+        return true;
       },
 
       advanceDay: () => {
@@ -918,6 +961,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
       partialize: (state) => ({
         inkBalance: state.inkBalance,
         currentDay: state.currentDay,
+        lastClaimDay: state.lastClaimDay,
         calendarProgress: state.calendarProgress,
         claimedCalendarDays: state.claimedCalendarDays,
         currentStreak: state.currentStreak,

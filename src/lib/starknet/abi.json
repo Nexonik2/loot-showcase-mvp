@@ -261,6 +261,39 @@
       },
       {
         "type": "function",
+        "name": "get_post_season_end_timestamp",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::integer::u64"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "get_owner",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "get_pending_owner",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
         "name": "get_starknet_merkle_root",
         "inputs": [],
         "outputs": [
@@ -695,6 +728,29 @@
       },
       {
         "type": "function",
+        "name": "swap_showcase_slots",
+        "inputs": [
+          {
+            "name": "slot_a",
+            "type": "core::integer::u8"
+          },
+          {
+            "name": "slot_b",
+            "type": "core::integer::u8"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "mint_showcase",
+        "inputs": [],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
         "name": "set_eligibility_merkle_root",
         "inputs": [
           {
@@ -714,6 +770,25 @@
             "type": "core::felt252"
           }
         ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "transfer_ownership",
+        "inputs": [
+          {
+            "name": "new_owner",
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "accept_ownership",
+        "inputs": [],
         "outputs": [],
         "state_mutability": "external"
       },
@@ -1045,6 +1120,45 @@
   },
   {
     "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::ShowcaseSlotsSwapped",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "player",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "slot_a",
+        "type": "core::integer::u8",
+        "kind": "data"
+      },
+      {
+        "name": "slot_b",
+        "type": "core::integer::u8",
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::ShowcaseMinted",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "player",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "token_id",
+        "type": "core::integer::u256",
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
     "name": "loot_showcase::loot_showcase::LootShowcase::ShowcaseTransferred",
     "kind": "struct",
     "members": [
@@ -1062,6 +1176,62 @@
         "name": "token_id",
         "type": "core::integer::u256",
         "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::EligibilityMerkleRootUpdated",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "lane",
+        "type": "core::felt252",
+        "kind": "key"
+      },
+      {
+        "name": "old_root",
+        "type": "core::felt252",
+        "kind": "data"
+      },
+      {
+        "name": "new_root",
+        "type": "core::felt252",
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::OwnershipTransferStarted",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "previous_owner",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "pending_owner",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::OwnershipTransferred",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "previous_owner",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "new_owner",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
       }
     ]
   },
@@ -1143,8 +1313,33 @@
         "kind": "nested"
       },
       {
+        "name": "ShowcaseSlotsSwapped",
+        "type": "loot_showcase::loot_showcase::LootShowcase::ShowcaseSlotsSwapped",
+        "kind": "nested"
+      },
+      {
+        "name": "ShowcaseMinted",
+        "type": "loot_showcase::loot_showcase::LootShowcase::ShowcaseMinted",
+        "kind": "nested"
+      },
+      {
         "name": "ShowcaseTransferred",
         "type": "loot_showcase::loot_showcase::LootShowcase::ShowcaseTransferred",
+        "kind": "nested"
+      },
+      {
+        "name": "EligibilityMerkleRootUpdated",
+        "type": "loot_showcase::loot_showcase::LootShowcase::EligibilityMerkleRootUpdated",
+        "kind": "nested"
+      },
+      {
+        "name": "OwnershipTransferStarted",
+        "type": "loot_showcase::loot_showcase::LootShowcase::OwnershipTransferStarted",
+        "kind": "nested"
+      },
+      {
+        "name": "OwnershipTransferred",
+        "type": "loot_showcase::loot_showcase::LootShowcase::OwnershipTransferred",
         "kind": "nested"
       },
       {

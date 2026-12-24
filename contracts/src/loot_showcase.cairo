@@ -15,6 +15,9 @@ pub struct PlayerSnapshot {
 #[starknet::interface]
 pub trait ILootShowcase<TContractState> {
     fn get_season_info(self: @TContractState) -> (u64, u64, u8, felt252);
+    fn get_post_season_end_timestamp(self: @TContractState) -> u64;
+    fn get_owner(self: @TContractState) -> ContractAddress;
+    fn get_pending_owner(self: @TContractState) -> ContractAddress;
     fn get_starknet_merkle_root(self: @TContractState) -> felt252;
     fn is_evm_aligned(self: @TContractState, evm_address: EthAddress) -> bool;
     fn is_starknet_aligned(self: @TContractState, starknet_wallet: ContractAddress) -> bool;
@@ -78,10 +81,14 @@ pub trait ILootShowcase<TContractState> {
     fn forge_badges(ref self: TContractState, b1: u16, b2: u16, b3: u16) -> u16;
     fn forge_batch(ref self: TContractState, recipes: Span<(u16, u16, u16)>) -> Array<u16>;
     fn inscribe_slot(ref self: TContractState, slot_id: u8, badge_id: u16);
+    fn swap_showcase_slots(ref self: TContractState, slot_a: u8, slot_b: u8);
+    fn mint_showcase(ref self: TContractState);
 
     // Owner Admin
     fn set_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
     fn set_starknet_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
+    fn transfer_ownership(ref self: TContractState, new_owner: ContractAddress);
+    fn accept_ownership(ref self: TContractState);
 
     // TESTNET-ONLY: remove before mainnet
     fn testnet_advance_days(ref self: TContractState, days: u8);
@@ -108,12 +115,13 @@ pub mod LootShowcase {
     };
     use crate::forge::resolve_forge_recipe;
     use crate::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id, validate_pack_bias};
-    use crate::synergy::{calculate_claimable_yield, set_showcase_slot};
+    use crate::synergy::{calculate_claimable_yield, set_showcase_slot, swap_showcase_slots_in_grid};
     use crate::types::{
-        BASE_FAUCET_INK, CALENDAR_DAYS, MAX_BATCH_SIZE, NUM_BADGE_IDS, PACK_ADVENTURER,
-        PACK_DEGEN, PACK_EXPLORER, PackStash, PlayerState, SEASON_DAYS, SEASON_DURATION_SECS,
-        SECONDS_PER_DAY, ShowcaseGrid, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE,
-        combine_holder_mult_bps, decode_badge_id, effective_holder_bps, encode_badge_id,
+        BASE_FAUCET_INK, CALENDAR_DAYS, MAX_BATCH_SIZE, MAX_STARTER_INK, MAX_STARTER_PACKS,
+        NUM_BADGE_IDS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER, POST_SEASON_DURATION_SECS,
+        PackStash, PlayerState, SEASON_DAYS, SEASON_DURATION_SECS, SECONDS_PER_DAY, ShowcaseGrid,
+        ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE, combine_holder_mult_bps,
+        compute_next_season_week_streak, decode_badge_id, effective_holder_bps, encode_badge_id,
         get_inscribe_cost, get_pack_cost, is_wildcard_id,
     };
     use super::PlayerSnapshot;
@@ -121,8 +129,11 @@ pub mod LootShowcase {
     #[storage]
     struct Storage {
         owner: ContractAddress,
+        pending_owner: ContractAddress,
         season_start_timestamp: u64,
         season_end_timestamp: u64,
+        post_season_end_timestamp: u64,
+        reentrancy_locked: bool,
         eligibility_merkle_root: felt252,
         starknet_eligibility_merkle_root: felt252,
         player_states: Map<ContractAddress, PlayerState>,
@@ -150,7 +161,12 @@ pub mod LootShowcase {
         SlotInscribed: SlotInscribed,
         BadgeTransferSingle: BadgeTransferSingle,
         ApprovalForAll: ApprovalForAll,
+        ShowcaseSlotsSwapped: ShowcaseSlotsSwapped,
+        ShowcaseMinted: ShowcaseMinted,
         ShowcaseTransferred: ShowcaseTransferred,
+        EligibilityMerkleRootUpdated: EligibilityMerkleRootUpdated,
+        OwnershipTransferStarted: OwnershipTransferStarted,
+        OwnershipTransferred: OwnershipTransferred,
         TestnetDaysAdvanced: TestnetDaysAdvanced,
     }
 
@@ -250,12 +266,51 @@ pub mod LootShowcase {
     }
 
     #[derive(Drop, starknet::Event)]
+    pub struct ShowcaseSlotsSwapped {
+        #[key]
+        pub player: ContractAddress,
+        pub slot_a: u8,
+        pub slot_b: u8,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct ShowcaseMinted {
+        #[key]
+        pub player: ContractAddress,
+        pub token_id: u256,
+    }
+
+    #[derive(Drop, starknet::Event)]
     pub struct ShowcaseTransferred {
         #[key]
         pub from: ContractAddress,
         #[key]
         pub to: ContractAddress,
         pub token_id: u256,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct EligibilityMerkleRootUpdated {
+        #[key]
+        pub lane: felt252,
+        pub old_root: felt252,
+        pub new_root: felt252,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct OwnershipTransferStarted {
+        #[key]
+        pub previous_owner: ContractAddress,
+        #[key]
+        pub pending_owner: ContractAddress,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct OwnershipTransferred {
+        #[key]
+        pub previous_owner: ContractAddress,
+        #[key]
+        pub new_owner: ContractAddress,
     }
 
     #[derive(Drop, starknet::Event)]
@@ -274,15 +329,46 @@ pub mod LootShowcase {
         eligibility_merkle_root: felt252,
         starknet_eligibility_merkle_root: felt252,
     ) {
+        assert(!owner.is_zero(), 'Invalid owner address');
         self.owner.write(owner);
+        self.pending_owner.write(Zero::zero());
         self.season_start_timestamp.write(season_start_timestamp);
         self.season_end_timestamp.write(season_start_timestamp + SEASON_DURATION_SECS);
+        self
+            .post_season_end_timestamp
+            .write(season_start_timestamp + SEASON_DURATION_SECS + POST_SEASON_DURATION_SECS);
+        self.reentrancy_locked.write(false);
         self.eligibility_merkle_root.write(eligibility_merkle_root);
         self.starknet_eligibility_merkle_root.write(starknet_eligibility_merkle_root);
     }
 
     #[generate_trait]
     impl InternalImpl of InternalTrait {
+        fn acquire_reentrancy_lock(ref self: ContractState) {
+            assert(!self.reentrancy_locked.read(), 'ReentrancyGuard: reentrant call');
+            self.reentrancy_locked.write(true);
+        }
+
+        fn release_reentrancy_lock(ref self: ContractState) {
+            self.reentrancy_locked.write(false);
+        }
+
+        fn assert_starter_reward_caps(
+            self: @ContractState,
+            starter_ink: u64,
+            starter_exp: u32,
+            starter_adv: u32,
+            starter_deg: u32,
+        ) {
+            assert(
+                starter_ink <= MAX_STARTER_INK
+                    && starter_exp <= MAX_STARTER_PACKS
+                    && starter_adv <= MAX_STARTER_PACKS
+                    && starter_deg <= MAX_STARTER_PACKS,
+                'Starter reward exceeds cap',
+            );
+        }
+
         fn effective_timestamp_for(self: @ContractState, player: ContractAddress) -> u64 {
             let offset_days: u64 = self.player_day_offsets.read(player).into();
             get_block_timestamp() + offset_days * SECONDS_PER_DAY
@@ -403,6 +489,18 @@ pub mod LootShowcase {
             )
         }
 
+        fn get_post_season_end_timestamp(self: @ContractState) -> u64 {
+            self.post_season_end_timestamp.read()
+        }
+
+        fn get_owner(self: @ContractState) -> ContractAddress {
+            self.owner.read()
+        }
+
+        fn get_pending_owner(self: @ContractState) -> ContractAddress {
+            self.pending_owner.read()
+        }
+
         fn get_starknet_merkle_root(self: @ContractState) -> felt252 {
             self.starknet_eligibility_merkle_root.read()
         }
@@ -478,10 +576,12 @@ pub mod LootShowcase {
         fn set_approval_for_all(
             ref self: ContractState, operator: ContractAddress, approved: bool,
         ) {
+            self.acquire_reentrancy_lock();
             let caller = get_caller_address();
             assert(caller != operator, 'Cannot approve self');
             self.operator_approvals.write((caller, operator), approved);
             self.emit(ApprovalForAll { owner: caller, operator, approved });
+            self.release_reentrancy_lock();
         }
 
         fn safe_transfer_from(
@@ -492,18 +592,26 @@ pub mod LootShowcase {
             value: u256,
             data: Span<felt252>,
         ) {
+            self.acquire_reentrancy_lock();
             let _ = data;
             assert(!to.is_zero(), 'Transfer to zero address');
             let caller = get_caller_address();
             assert(
                 caller == from || self.operator_approvals.read((from, caller)), 'Not authorized',
             );
+            let start = self.season_start_timestamp.read();
+            let end = self.season_end_timestamp.read();
+            let from_now = self.effective_timestamp_for(from);
+            let to_now = self.effective_timestamp_for(to);
+            assert(from_now >= start && to_now >= start, 'Season has not started');
+            assert(from_now < end && to_now < end, 'Badge trading closed');
             let badge_id: u16 = id.try_into().expect('Invalid badge id');
             assert(badge_id < NUM_BADGE_IDS, 'Invalid badge id');
             let amount: u32 = value.try_into().expect('Amount overflow');
             self.sub_badge_balance(from, badge_id, amount);
             self.add_badge_balance(to, badge_id, amount);
             self.emit(BadgeTransferSingle { operator: caller, from, to, id, value });
+            self.release_reentrancy_lock();
         }
 
         fn owner_of_showcase(self: @ContractState, token_id: u256) -> ContractAddress {
@@ -511,18 +619,14 @@ pub mod LootShowcase {
         }
 
         fn transfer_showcase(ref self: ContractState, to: ContractAddress, token_id: u256) {
+            self.acquire_reentrancy_lock();
             assert(!to.is_zero(), 'Transfer to zero address');
             let current_owner = self.effective_showcase_owner(token_id);
-            let eff_now = if !current_owner.is_zero() {
-                self.effective_timestamp_for(current_owner)
-            } else {
-                get_block_timestamp()
-            };
-            assert(eff_now >= self.season_end_timestamp.read(), 'Showcase soulbound until Day 50');
-            assert(!current_owner.is_zero(), 'Showcase does not exist');
+            assert(!current_owner.is_zero(), 'Showcase not minted');
             assert(get_caller_address() == current_owner, 'Caller not Showcase owner');
             self.showcase_transferred_owner.write(token_id, to);
             self.emit(ShowcaseTransferred { from: current_owner, to, token_id });
+            self.release_reentrancy_lock();
         }
 
         fn align_evm_wallet(
@@ -538,14 +642,19 @@ pub mod LootShowcase {
             starter_deg: u32,
             merkle_proof: Span<felt252>,
         ) {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             let mut state = self.player_states.read(player);
             assert(!state.aligned, 'Player already aligned');
             assert(!self.claimed_evm_addresses.read(evm_address), 'EVM wallet already claimed');
             assert(mult_bps >= 10000 && mult_bps <= 25000, 'Invalid holder multiplier');
+            self.assert_starter_reward_caps(starter_ink, starter_exp, starter_adv, starter_deg);
 
-            verify_evm_alignment_signature(evm_address, player, sig_r, sig_s, y_parity);
+            let chain_id = get_tx_info().unbox().chain_id;
+            verify_evm_alignment_signature(
+                evm_address, player, get_contract_address(), chain_id, sig_r, sig_s, y_parity,
+            );
 
             let leaf = compute_eligibility_leaf(
                 evm_address, mult_bps, starter_ink, starter_exp, starter_adv, starter_deg,
@@ -557,7 +666,6 @@ pub mod LootShowcase {
 
             let combined_mult_bps = combine_holder_mult_bps(effective_holder_bps(state), mult_bps);
             state.aligned = true;
-            state.showcase_minted = true;
             state.holder_mult_bps = combined_mult_bps;
             state.ink_balance += starter_ink;
             self.player_states.write(player, state);
@@ -579,6 +687,7 @@ pub mod LootShowcase {
                         starter_ink,
                     },
                 );
+            self.release_reentrancy_lock();
         }
 
         fn align_starknet_wallet(
@@ -592,33 +701,37 @@ pub mod LootShowcase {
             starter_deg: u32,
             merkle_proof: Span<felt252>,
         ) {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
-            let mut state = self.player_states.read(player);
-            assert(!state.starknet_aligned, 'Starknet lane already aligned');
+            assert(!self.player_states.read(player).starknet_aligned, 'Starknet lane already aligned');
             assert(!starknet_wallet.is_zero(), 'Invalid Starknet wallet');
             assert(
                 !self.claimed_starknet_addresses.read(starknet_wallet),
                 'Starknet wallet already claimed',
             );
             assert(mult_bps >= 10000 && mult_bps <= 25000, 'Invalid holder multiplier');
+            self.assert_starter_reward_caps(starter_ink, starter_exp, starter_adv, starter_deg);
 
-            let chain_id = get_tx_info().unbox().chain_id;
-            verify_starknet_alignment_signature(
-                starknet_wallet, player, get_contract_address(), chain_id, signature,
-            );
-
+            // Verify Merkle proof BEFORE calling external SRC6 wallet (blocks arbitrary calls)
             let leaf = compute_starknet_eligibility_leaf(
                 starknet_wallet, mult_bps, starter_ink, starter_exp, starter_adv, starter_deg,
             );
             let root = self.starknet_eligibility_merkle_root.read();
             assert(verify_poseidon_merkle_proof(leaf, merkle_proof, root), 'Invalid Merkle proof');
 
+            // Checks-Effects-Interactions: mark claimed BEFORE external SRC6 call
             self.claimed_starknet_addresses.write(starknet_wallet, true);
 
+            let chain_id = get_tx_info().unbox().chain_id;
+            verify_starknet_alignment_signature(
+                starknet_wallet, player, get_contract_address(), chain_id, signature,
+            );
+
+            // Re-read state and stash FRESH after external call
+            let mut state = self.player_states.read(player);
             let combined_mult_bps = combine_holder_mult_bps(effective_holder_bps(state), mult_bps);
             state.starknet_aligned = true;
-            state.showcase_minted = true;
             state.holder_mult_bps = combined_mult_bps;
             state.ink_balance += starter_ink;
             self.player_states.write(player, state);
@@ -641,9 +754,11 @@ pub mod LootShowcase {
                         starter_ink,
                     },
                 );
+            self.release_reentrancy_lock();
         }
 
         fn claim_daily_faucet(ref self: ContractState) -> u64 {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             let day = self.current_season_day_for(player);
@@ -652,11 +767,9 @@ pub mod LootShowcase {
             let mut state = self.player_states.read(player);
             assert(state.last_claim_day < day, 'Already claimed today');
 
-            let next_streak: u8 = if state.current_streak >= 7 {
-                1
-            } else {
-                state.current_streak + 1
-            };
+            let next_streak = compute_next_season_week_streak(
+                state.current_streak, state.last_claim_day, day,
+            );
             let raw_streak_pct: u64 = next_streak.into() * 10;
             let streak_bonus_pct: u64 = if raw_streak_pct > 60 {
                 60
@@ -674,14 +787,15 @@ pub mod LootShowcase {
             state.ink_balance += total_claimed;
             state.last_claim_day = day;
             state.current_streak = next_streak;
-            state.showcase_minted = true;
             self.player_states.write(player, state);
 
             self.emit(FaucetClaimed { player, day, streak: next_streak, total_claimed });
+            self.release_reentrancy_lock();
             total_claimed
         }
 
         fn claim_calendar_day(ref self: ContractState, day: u8) {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             let cur_day = self.current_season_day_for(player);
@@ -725,13 +839,14 @@ pub mod LootShowcase {
             }
 
             state.calendar_claimed_mask = state.calendar_claimed_mask | bit;
-            state.showcase_minted = true;
             self.player_states.write(player, state);
 
             self.emit(CalendarDayClaimed { player, day });
+            self.release_reentrancy_lock();
         }
 
         fn buy_packs(ref self: ContractState, pack_type: u8, count: u32) {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             assert(count > 0 && count <= MAX_BATCH_SIZE, 'Invalid pack count');
@@ -741,7 +856,6 @@ pub mod LootShowcase {
             assert(state.ink_balance >= total_cost, 'Insufficient INK');
 
             state.ink_balance -= total_cost;
-            state.showcase_minted = true;
             self.player_states.write(player, state);
 
             let mut stash = self.pack_stashes.read(player);
@@ -757,11 +871,13 @@ pub mod LootShowcase {
             self.pack_stashes.write(player, stash);
 
             self.emit(PacksPurchased { player, pack_type, count, total_cost });
+            self.release_reentrancy_lock();
         }
 
         fn open_packs_batch(
             ref self: ContractState, pack_type: u8, count: u32, bias: u8,
         ) -> Array<u16> {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             assert(count > 0 && count <= MAX_BATCH_SIZE, 'Invalid batch size');
@@ -827,10 +943,12 @@ pub mod LootShowcase {
             }
 
             self.emit(PacksOpened { player, pack_type, count, bias, badge_ids: pulls.span() });
+            self.release_reentrancy_lock();
             pulls
         }
 
         fn forge_badges(ref self: ContractState, b1: u16, b2: u16, b3: u16) -> u16 {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             let player_felt: felt252 = player.into();
@@ -858,10 +976,12 @@ pub mod LootShowcase {
                         ink_cost: res.ink_cost,
                     },
                 );
+            self.release_reentrancy_lock();
             res.output_badge_id
         }
 
         fn forge_batch(ref self: ContractState, recipes: Span<(u16, u16, u16)>) -> Array<u16> {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             assert(recipes.len() > 0 && recipes.len() <= MAX_BATCH_SIZE, 'Invalid batch size');
@@ -900,21 +1020,31 @@ pub mod LootShowcase {
 
             self.player_states.write(player, state);
             self.forge_nonces.write(player, nonce);
+            self.release_reentrancy_lock();
             outputs
         }
 
         fn inscribe_slot(ref self: ContractState, slot_id: u8, badge_id: u16) {
+            self.acquire_reentrancy_lock();
             let player = get_caller_address();
-            self.assert_season_active_for(player);
+            let now = self.effective_timestamp_for(player);
+            assert(now >= self.season_start_timestamp.read(), 'Season has not started');
+            let mut state = self.player_states.read(player);
+            assert(!state.showcase_minted, 'Showcase already minted');
+            assert(now < self.post_season_end_timestamp.read(), 'Post-season ended');
             assert(!is_wildcard_id(badge_id), 'Wildcards cannot inscribe');
             let (tier, project, shape) = decode_badge_id(badge_id);
-            let cost = get_inscribe_cost(tier);
+            let cost = if now >= self.season_end_timestamp.read() {
+                0
+            } else {
+                get_inscribe_cost(tier)
+            };
 
-            let mut state = self.player_states.read(player);
-            assert(state.ink_balance >= cost, 'Insufficient INK');
-            state.ink_balance -= cost;
-            state.showcase_minted = true;
-            self.player_states.write(player, state);
+            if cost > 0 {
+                assert(state.ink_balance >= cost, 'Insufficient INK');
+                state.ink_balance -= cost;
+                self.player_states.write(player, state);
+            }
 
             self.sub_badge_balance(player, badge_id, 1);
 
@@ -923,19 +1053,82 @@ pub mod LootShowcase {
             self.showcase_grids.write(player, next_grid);
 
             self.emit(SlotInscribed { player, slot_id, badge_id, ink_cost: cost });
+            self.release_reentrancy_lock();
+        }
+
+        fn swap_showcase_slots(ref self: ContractState, slot_a: u8, slot_b: u8) {
+            self.acquire_reentrancy_lock();
+            let player = get_caller_address();
+            let now = self.effective_timestamp_for(player);
+            assert(now >= self.season_end_timestamp.read(), 'Only available in post-season');
+            assert(now < self.post_season_end_timestamp.read(), 'Post-season ended');
+            assert(!self.player_states.read(player).showcase_minted, 'Showcase already minted');
+
+            let grid = self.showcase_grids.read(player);
+            let next_grid = swap_showcase_slots_in_grid(grid, slot_a, slot_b);
+            self.showcase_grids.write(player, next_grid);
+
+            self.emit(ShowcaseSlotsSwapped { player, slot_a, slot_b });
+            self.release_reentrancy_lock();
+        }
+
+        fn mint_showcase(ref self: ContractState) {
+            self.acquire_reentrancy_lock();
+            let player = get_caller_address();
+            let now = self.effective_timestamp_for(player);
+            assert(now >= self.season_end_timestamp.read(), 'Mint locked until Day 50');
+            let mut state = self.player_states.read(player);
+            assert(!state.showcase_minted, 'Showcase already minted');
+            state.showcase_minted = true;
+            self.player_states.write(player, state);
+
+            let player_felt: felt252 = player.into();
+            let token_id: u256 = player_felt.into();
+            self.emit(ShowcaseMinted { player, token_id });
+            self.release_reentrancy_lock();
         }
 
         fn set_eligibility_merkle_root(ref self: ContractState, new_root: felt252) {
+            self.acquire_reentrancy_lock();
             assert(get_caller_address() == self.owner.read(), 'Only owner');
+            let old_root = self.eligibility_merkle_root.read();
             self.eligibility_merkle_root.write(new_root);
+            self.emit(EligibilityMerkleRootUpdated { lane: 'EVM', old_root, new_root });
+            self.release_reentrancy_lock();
         }
 
         fn set_starknet_eligibility_merkle_root(ref self: ContractState, new_root: felt252) {
+            self.acquire_reentrancy_lock();
             assert(get_caller_address() == self.owner.read(), 'Only owner');
+            let old_root = self.starknet_eligibility_merkle_root.read();
             self.starknet_eligibility_merkle_root.write(new_root);
+            self.emit(EligibilityMerkleRootUpdated { lane: 'STARKNET', old_root, new_root });
+            self.release_reentrancy_lock();
+        }
+
+        fn transfer_ownership(ref self: ContractState, new_owner: ContractAddress) {
+            self.acquire_reentrancy_lock();
+            let previous_owner = self.owner.read();
+            assert(get_caller_address() == previous_owner, 'Only owner');
+            assert(!new_owner.is_zero(), 'Invalid owner address');
+            self.pending_owner.write(new_owner);
+            self.emit(OwnershipTransferStarted { previous_owner, pending_owner: new_owner });
+            self.release_reentrancy_lock();
+        }
+
+        fn accept_ownership(ref self: ContractState) {
+            self.acquire_reentrancy_lock();
+            let pending = self.pending_owner.read();
+            assert(!pending.is_zero() && get_caller_address() == pending, 'Only pending owner');
+            let previous_owner = self.owner.read();
+            self.owner.write(pending);
+            self.pending_owner.write(Zero::zero());
+            self.emit(OwnershipTransferred { previous_owner, new_owner: pending });
+            self.release_reentrancy_lock();
         }
 
         fn testnet_advance_days(ref self: ContractState, days: u8) {
+            self.acquire_reentrancy_lock();
             assert(days >= 1 && days <= SEASON_DAYS, 'Invalid day advance');
             let player = get_caller_address();
             let cur = self.player_day_offsets.read(player);
@@ -943,6 +1136,7 @@ pub mod LootShowcase {
             assert(next <= 365, 'Day offset limit reached');
             self.player_day_offsets.write(player, next);
             self.emit(TestnetDaysAdvanced { player, days_added: days, total_offset: next });
+            self.release_reentrancy_lock();
         }
     }
 }

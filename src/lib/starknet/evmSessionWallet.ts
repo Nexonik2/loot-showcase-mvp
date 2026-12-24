@@ -411,17 +411,51 @@ export function connectQaTestWallet(qaIndex: number): {
   };
 }
 
-export function buildAlignmentMessage(starknetAddress: string): string {
-  const normalized = '0x' + starknetAddress.toLowerCase().replace(/^0x/, '').padStart(64, '0');
-  return `Loot Showcase Alignment:${normalized}`;
+function encodeShortStringToBigInt(str: string): bigint {
+  let acc = 0n;
+  for (let i = 0; i < str.length; i += 1) {
+    acc = (acc << 8n) | BigInt(str.charCodeAt(i));
+  }
+  return acc;
+}
+
+function normalizeHex64(value: string): string {
+  return '0x' + BigInt(value.trim()).toString(16).padStart(64, '0');
+}
+
+function normalizeChainIdHex64(chainId: string): string {
+  const trimmed = chainId.trim();
+  const val =
+    /^0x[0-9a-fA-F]+$/i.test(trimmed) || /^[0-9]+$/.test(trimmed)
+      ? BigInt(trimmed)
+      : encodeShortStringToBigInt(trimmed);
+  return '0x' + val.toString(16).padStart(64, '0');
+}
+
+export function buildAlignmentMessage(
+  starknetAddress: string,
+  contractAddress: string = STARKNET_CONFIG.contractAddress,
+  chainId: string = STARKNET_CONFIG.network
+): string {
+  const normPlayer = normalizeHex64(starknetAddress);
+  const normContract = normalizeHex64(contractAddress);
+  const normChain = normalizeChainIdHex64(chainId);
+  return [
+    'Loot Showcase Alignment v2',
+    `Player:${normPlayer}`,
+    `Contract:${normContract}`,
+    `Chain:${normChain}`,
+  ].join('\n');
 }
 
 export async function signAlignmentMessage(
   evmAddress: string,
   starknetAddress: string,
-  qaPrivateKeyHex?: string | null
+  qaPrivateKeyHex?: string | null,
+  contractAddress: string = STARKNET_CONFIG.contractAddress,
+  chainId: string = STARKNET_CONFIG.network
 ): Promise<ParsedEvmSignature> {
-  const message = buildAlignmentMessage(starknetAddress);
+  const message = buildAlignmentMessage(starknetAddress, contractAddress, chainId);
 
   if (qaPrivateKeyHex) {
     return signEip191Locally(qaPrivateKeyHex, message);

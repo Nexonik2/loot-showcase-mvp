@@ -793,6 +793,28 @@ describe('3. evmSessionWallet.ts — validateEoaSignature 65-byte ECDSA guardrai
       );
     }
   });
+
+  it('builds domain-bound EIP-191 v2 alignment message matching Cairo test vector', () => {
+    const msg = walletMod.buildAlignmentMessage(
+      '0x123456',
+      '0x045f60fab9d6885422ea8944eeca5ece4f13e56394cb168ce8e7001bf29920b9',
+      'SN_SEPOLIA'
+    );
+    const inner = new TextEncoder().encode(msg);
+    assert.equal(inner.length, 249);
+    const prefix = new TextEncoder().encode(`\x19Ethereum Signed Message:\n${inner.length}`);
+    const payload = new Uint8Array(prefix.length + inner.length);
+    payload.set(prefix, 0);
+    payload.set(inner, prefix.length);
+    assert.equal(payload.length, 278);
+    const digestHex =
+      '0x' +
+      Array.from(walletMod.keccak256Bytes(payload), (b) => b.toString(16).padStart(2, '0')).join('');
+    assert.equal(
+      digestHex,
+      '0x5e42fcb36c48e1b164e632b3daa00587788735a4394d2643c2ff0849bbc92cc3'
+    );
+  });
 });
 
 describe('4. useChainStore.ts — Paymaster state, modal toggle, error reset & validation guards', async () => {
