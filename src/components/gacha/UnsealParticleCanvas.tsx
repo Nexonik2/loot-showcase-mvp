@@ -23,6 +23,7 @@ interface Particle {
   progress: number;
   alpha: number;
   decay: number;
+  spawnDelayMs: number;
   color: string;
 }
 
@@ -363,15 +364,15 @@ export default function UnsealParticleCanvas({
       };
     }
 
-    const effectiveDurationMs = durationMs ?? (isCardPop ? 820 : 2700);
+    const effectiveDurationMs = durationMs ?? (isCardPop ? 920 : 3200);
     const foilPalette = PACK_FOIL_COLORS[packType];
     const shockColor = fxPalette.shockwave;
     const totalCount =
       particleCount ??
       (isCardPop
         ? isNarrow
-          ? 24
-          : 34
+          ? 36
+          : 52
         : isNarrow
           ? fxPalette.mobileCount
           : fxPalette.desktopCount);
@@ -383,11 +384,11 @@ export default function UnsealParticleCanvas({
         ? roll < 0.45
           ? 'needle'
           : 'glyph'
-        : roll < 0.23
+        : roll < 0.26
           ? 'foil'
-          : roll < 0.46
+          : roll < 0.5
             ? 'needle'
-            : roll < 0.76
+            : roll < 0.72
               ? 'glyph'
               : 'mote';
 
@@ -401,6 +402,7 @@ export default function UnsealParticleCanvas({
               ? 3.0 + Math.random() * 5.2
               : 1.4 + Math.random() * 3.0;
       const speed = baseSpeed * speedScale;
+      const isAftershock = !isCardPop && i >= Math.floor(totalCount * 0.75);
 
       return {
         kind,
@@ -431,6 +433,7 @@ export default function UnsealParticleCanvas({
               : kind === 'glyph'
                 ? 0.0065 + Math.random() * 0.0045
                 : 0.0034 + Math.random() * 0.0022,
+        spawnDelayMs: isAftershock ? 80 + Math.random() * 180 : 0,
         color:
           kind === 'foil'
             ? foilPalette[Math.floor(Math.random() * foilPalette.length)]
@@ -503,6 +506,10 @@ export default function UnsealParticleCanvas({
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         if (p.alpha <= 0) continue;
+        if (elapsed < p.spawnDelayMs) {
+          aliveCount++;
+          continue;
+        }
 
         if (p.kind === 'mote') {
           const moteDrag = Math.pow(0.935, dt);

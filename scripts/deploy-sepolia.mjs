@@ -10,6 +10,7 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const CONTRACTS_DIR = path.join(ROOT_DIR, 'contracts');
 const MERKLE_PATH = path.join(ROOT_DIR, 'src/data/eligibilityMerkle.json');
+const STARKNET_MERKLE_PATH = path.join(ROOT_DIR, 'src/data/starknetEligibilityMerkle.json');
 const DEPLOYMENT_PATH = path.join(ROOT_DIR, 'src/lib/starknet/deployment.json');
 const ABI_OUTPUT_PATH = path.join(ROOT_DIR, 'src/lib/starknet/abi.json');
 
@@ -52,6 +53,9 @@ async function isAccountDeployed(provider, address) {
 
 async function main() {
   const merkle = JSON.parse(fs.readFileSync(MERKLE_PATH, 'utf8'));
+  const snMerkle = fs.existsSync(STARKNET_MERKLE_PATH)
+    ? JSON.parse(fs.readFileSync(STARKNET_MERKLE_PATH, 'utf8'))
+    : { root: '0x0' };
   const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_PATH, 'utf8'));
   const rpcUrl = process.env.STARKNET_RPC_URL || deployment.rpcUrl;
   const deployerAddress = deployment.deployerAddress;
@@ -116,11 +120,14 @@ async function main() {
     console.log(declareOut.trim());
   }
 
-  // 4. Deploy contract with (owner, season_start_timestamp, eligibility_merkle_root)
+  // 4. Deploy contract with (owner, season_start_timestamp, eligibility_merkle_root, starknet_eligibility_merkle_root)
   const seasonStartTimestamp = Math.floor(Date.now() / 1000) - 60;
   const merkleRoot = merkle.root;
+  const starknetMerkleRoot = snMerkle.root || '0x0';
 
-  console.log(`Deploying LootShowcase (seasonStart=${seasonStartTimestamp}, root=${merkleRoot})...`);
+  console.log(
+    `Deploying LootShowcase (seasonStart=${seasonStartTimestamp}, evmRoot=${merkleRoot}, snRoot=${starknetMerkleRoot})...`
+  );
   const deployOut = runCmd(
     'sncast',
     [
@@ -137,6 +144,7 @@ async function main() {
       deployerAddress,
       String(seasonStartTimestamp),
       merkleRoot,
+      starknetMerkleRoot,
     ],
     CONTRACTS_DIR
   );
@@ -172,6 +180,7 @@ async function main() {
     classHash: computedClassHash,
     seasonStartTimestamp,
     eligibilityMerkleRoot: merkleRoot,
+    starknetEligibilityMerkleRoot: starknetMerkleRoot,
     deployedAt: new Date().toISOString(),
   };
 

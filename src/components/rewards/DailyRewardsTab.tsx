@@ -46,9 +46,6 @@ export default function DailyRewardsTab({
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
   const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
   const chainMode = useChainStore((state) => state.mode);
-  const chainTxStatus = useChainStore((state) => state.txStatus);
-  const isChainPending =
-    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   useEffect(() => {
     const updateTimer = () => {
@@ -127,18 +124,16 @@ export default function DailyRewardsTab({
 
         <Button
           onClick={onClaimDailyInk}
-          disabled={isDailyClaimed || isChainPending}
+          disabled={isDailyClaimed}
           className={`w-full h-9 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-transform ${
-            !isDailyClaimed && !isChainPending
+            !isDailyClaimed
               ? `${CONTROL_THEMES.ctaGlossyEmerald} cursor-pointer active:scale-95 ${
                   activeTutorialStep === 'claimedInk' ? CONTROL_THEMES.tutorialHighlight : ''
                 }`
               : `${CONTROL_THEMES.ctaDisabled} cursor-default`
           }`}
         >
-          {isChainPending ? (
-            <span>Submitting Starknet Tx...</span>
-          ) : isDailyClaimed ? (
+          {isDailyClaimed ? (
             <>
               <Check size={14} />
               <span>Claimed Today</span>

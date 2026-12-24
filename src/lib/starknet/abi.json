@@ -67,6 +67,10 @@
       {
         "name": "showcase_minted",
         "type": "core::bool"
+      },
+      {
+        "name": "starknet_aligned",
+        "type": "core::bool"
       }
     ]
   },
@@ -257,11 +261,38 @@
       },
       {
         "type": "function",
+        "name": "get_starknet_merkle_root",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::felt252"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
         "name": "is_evm_aligned",
         "inputs": [
           {
             "name": "evm_address",
             "type": "core::starknet::eth_address::EthAddress"
+          }
+        ],
+        "outputs": [
+          {
+            "type": "core::bool"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "is_starknet_aligned",
+        "inputs": [
+          {
+            "name": "starknet_wallet",
+            "type": "core::starknet::contract_address::ContractAddress"
           }
         ],
         "outputs": [
@@ -505,6 +536,46 @@
       },
       {
         "type": "function",
+        "name": "align_starknet_wallet",
+        "inputs": [
+          {
+            "name": "starknet_wallet",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "signature",
+            "type": "core::array::Span::<core::felt252>"
+          },
+          {
+            "name": "mult_bps",
+            "type": "core::integer::u16"
+          },
+          {
+            "name": "starter_ink",
+            "type": "core::integer::u64"
+          },
+          {
+            "name": "starter_exp",
+            "type": "core::integer::u32"
+          },
+          {
+            "name": "starter_adv",
+            "type": "core::integer::u32"
+          },
+          {
+            "name": "starter_deg",
+            "type": "core::integer::u32"
+          },
+          {
+            "name": "merkle_proof",
+            "type": "core::array::Span::<core::felt252>"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
         "name": "claim_daily_faucet",
         "inputs": [],
         "outputs": [
@@ -636,6 +707,18 @@
       },
       {
         "type": "function",
+        "name": "set_starknet_eligibility_merkle_root",
+        "inputs": [
+          {
+            "name": "new_root",
+            "type": "core::felt252"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
         "name": "testnet_advance_days",
         "inputs": [
           {
@@ -663,6 +746,10 @@
       {
         "name": "eligibility_merkle_root",
         "type": "core::felt252"
+      },
+      {
+        "name": "starknet_eligibility_merkle_root",
+        "type": "core::felt252"
       }
     ]
   },
@@ -683,6 +770,38 @@
       },
       {
         "name": "holder_mult_bps",
+        "type": "core::integer::u16",
+        "kind": "data"
+      },
+      {
+        "name": "starter_ink",
+        "type": "core::integer::u64",
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::StarknetWalletAligned",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "player",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "starknet_wallet",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "data"
+      },
+      {
+        "name": "added_mult_bps",
+        "type": "core::integer::u16",
+        "kind": "data"
+      },
+      {
+        "name": "combined_mult_bps",
         "type": "core::integer::u16",
         "kind": "data"
       },
@@ -976,6 +1095,11 @@
       {
         "name": "WalletAligned",
         "type": "loot_showcase::loot_showcase::LootShowcase::WalletAligned",
+        "kind": "nested"
+      },
+      {
+        "name": "StarknetWalletAligned",
+        "type": "loot_showcase::loot_showcase::LootShowcase::StarknetWalletAligned",
         "kind": "nested"
       },
       {

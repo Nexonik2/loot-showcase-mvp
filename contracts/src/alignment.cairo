@@ -6,6 +6,18 @@ use starknet::eth_address::EthAddress;
 use starknet::eth_signature::verify_eth_signature;
 use starknet::secp256_trait::Signature;
 
+pub const STARKNET_DOMAIN_TYPE_HASH: felt252 =
+    0x1ff2f602e42168014d405a94f75e8a93d640751d71d16311266e140d8b0a210;
+pub const STARKNET_ALIGNMENT_TYPE_HASH: felt252 =
+    0x1c3fd5b316abf1443e323e79ed7281c70cfb77fade059c139b144d0974833b3;
+
+#[starknet::interface]
+pub trait ISRC6<TContractState> {
+    fn is_valid_signature(
+        self: @TContractState, hash: felt252, signature: Array<felt252>,
+    ) -> felt252;
+}
+
 fn append_u128_hex_32(ref out: Array<u8>, mut x: u128) {
     let d16: NonZero<u128> = 16_u128.try_into().unwrap();
     let mut rev: Array<u8> = array![];
@@ -102,6 +114,61 @@ pub fn compute_eligibility_leaf(
     let evm_felt: felt252 = evm_address.into();
     let packs_felt = pack_starter_packs(starter_exp, starter_adv, starter_deg);
     poseidon_hash_span(array![evm_felt, mult_bps.into(), starter_ink.into(), packs_felt].span())
+}
+
+pub fn compute_starknet_eligibility_leaf(
+    starknet_wallet: ContractAddress,
+    mult_bps: u16,
+    starter_ink: u64,
+    starter_exp: u32,
+    starter_adv: u32,
+    starter_deg: u32,
+) -> felt252 {
+    let wallet_felt: felt252 = starknet_wallet.into();
+    let packs_felt = pack_starter_packs(starter_exp, starter_adv, starter_deg);
+    poseidon_hash_span(array![wallet_felt, mult_bps.into(), starter_ink.into(), packs_felt].span())
+}
+
+/// Computes the exact SNIP-12 Revision 1 message hash matching starknet.js `typedData.getMessageHash`:
+/// Domain: `{ name: 'Loot Showcase', version: 'v1', chainId: chain_id, revision: 1 }`
+/// Message: `StarknetAlignment { player, contract }`
+pub fn compute_starknet_alignment_msg_hash(
+    starknet_wallet: ContractAddress,
+    player: ContractAddress,
+    contract: ContractAddress,
+    chain_id: felt252,
+) -> felt252 {
+    let domain_hash = poseidon_hash_span(
+        array![STARKNET_DOMAIN_TYPE_HASH, 'Loot Showcase', 'v1', chain_id, 1].span(),
+    );
+    let struct_hash = poseidon_hash_span(
+        array![STARKNET_ALIGNMENT_TYPE_HASH, player.into(), contract.into()].span(),
+    );
+    poseidon_hash_span(
+        array!['StarkNet Message', domain_hash, starknet_wallet.into(), struct_hash].span(),
+    )
+}
+
+pub fn verify_starknet_alignment_signature(
+    starknet_wallet: ContractAddress,
+    player: ContractAddress,
+    contract: ContractAddress,
+    chain_id: felt252,
+    signature: Span<felt252>,
+) {
+    if starknet_wallet == player {
+        return;
+    }
+    let msg_hash = compute_starknet_alignment_msg_hash(starknet_wallet, player, contract, chain_id);
+    let mut sig_arr: Array<felt252> = array![];
+    let mut i: usize = 0;
+    while i < signature.len() {
+        sig_arr.append(*signature.at(i));
+        i += 1;
+    }
+    let res = ISRC6Dispatcher { contract_address: starknet_wallet }
+        .is_valid_signature(msg_hash, sig_arr);
+    assert(res == starknet::VALIDATED, 'Invalid Starknet signature');
 }
 
 /// Verifies a sorted-pair Poseidon Merkle proof against `root`.

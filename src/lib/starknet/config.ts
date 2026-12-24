@@ -1,6 +1,6 @@
 // src/lib/starknet/config.ts
 
-import { RpcProvider } from 'starknet';
+import { PaymasterRpc, RpcProvider, type PaymasterOptions } from 'starknet';
 import deploymentJson from './deployment.json';
 
 interface DeploymentConfig {
@@ -12,19 +12,32 @@ interface DeploymentConfig {
   classHash: string;
   seasonStartTimestamp: number;
   eligibilityMerkleRoot: string;
+  starknetEligibilityMerkleRoot?: string;
   deployedAt: string | null;
 }
 
 const deployment = deploymentJson as DeploymentConfig;
 
+const DEFAULT_PAYMASTER_URL = 'https://sepolia.paymaster.avnu.fi';
+
 const envRpcUrl =
   typeof import.meta !== 'undefined' && import.meta.env?.VITE_STARKNET_RPC_URL
-    ? String(import.meta.env.VITE_STARKNET_RPC_URL)
+    ? String(import.meta.env.VITE_STARKNET_RPC_URL).trim()
     : '';
 
 const envContractAddress =
   typeof import.meta !== 'undefined' && import.meta.env?.VITE_LOOT_SHOWCASE_ADDRESS
-    ? String(import.meta.env.VITE_LOOT_SHOWCASE_ADDRESS)
+    ? String(import.meta.env.VITE_LOOT_SHOWCASE_ADDRESS).trim()
+    : '';
+
+const envPaymasterApiKey =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_AVNU_PAYMASTER_API_KEY
+    ? String(import.meta.env.VITE_AVNU_PAYMASTER_API_KEY).trim()
+    : '';
+
+const envPaymasterUrl =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_AVNU_PAYMASTER_URL
+    ? String(import.meta.env.VITE_AVNU_PAYMASTER_URL).trim()
     : '';
 
 export const STARKNET_CONFIG = {
@@ -37,18 +50,52 @@ export const STARKNET_CONFIG = {
   deployerAddress: deployment.deployerAddress || '',
   seasonStartTimestamp: deployment.seasonStartTimestamp || 0,
   eligibilityMerkleRoot: deployment.eligibilityMerkleRoot || '',
+  starknetEligibilityMerkleRoot: deployment.starknetEligibilityMerkleRoot || '',
+  paymasterUrl: envPaymasterUrl || DEFAULT_PAYMASTER_URL,
+  paymasterApiKey: envPaymasterApiKey,
+  LOW_GAS_THRESHOLD_WEI: 150_000_000_000_000_000n,
   STRK_TOKEN_ADDRESS: '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d',
   VOYAGER_BASE_URL: 'https://sepolia.voyager.online',
   SEPOLIA_FAUCET_URL: 'https://starknet-faucet.vercel.app/',
 } as const;
 
 let cachedProvider: RpcProvider | null = null;
+let cachedPaymaster: PaymasterRpc | null = null;
 
 export function getRpcProvider(): RpcProvider {
   if (!cachedProvider) {
     cachedProvider = new RpcProvider({ nodeUrl: STARKNET_CONFIG.rpcUrl });
   }
   return cachedProvider;
+}
+
+export function isPaymasterConfigured(apiKey?: string): boolean {
+  return Boolean((apiKey ?? STARKNET_CONFIG.paymasterApiKey).trim());
+}
+
+export function buildPaymasterRpcOptions(
+  url?: string,
+  apiKey?: string
+): PaymasterOptions | null {
+  const key = (apiKey ?? STARKNET_CONFIG.paymasterApiKey).trim();
+  if (!key) return null;
+  const nodeUrl = (url ?? STARKNET_CONFIG.paymasterUrl).trim() || DEFAULT_PAYMASTER_URL;
+  return {
+    nodeUrl,
+    headers: {
+      'x-paymaster-api-key': key,
+    },
+  };
+}
+
+export function getPaymasterRpc(): PaymasterRpc | null {
+  if (!isPaymasterConfigured()) return null;
+  if (!cachedPaymaster) {
+    const options = buildPaymasterRpcOptions();
+    if (!options) return null;
+    cachedPaymaster = new PaymasterRpc(options);
+  }
+  return cachedPaymaster;
 }
 
 export function isContractConfigured(): boolean {

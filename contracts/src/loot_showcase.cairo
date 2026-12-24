@@ -15,7 +15,9 @@ pub struct PlayerSnapshot {
 #[starknet::interface]
 pub trait ILootShowcase<TContractState> {
     fn get_season_info(self: @TContractState) -> (u64, u64, u8, felt252);
+    fn get_starknet_merkle_root(self: @TContractState) -> felt252;
     fn is_evm_aligned(self: @TContractState, evm_address: EthAddress) -> bool;
+    fn is_starknet_aligned(self: @TContractState, starknet_wallet: ContractAddress) -> bool;
     fn get_player_snapshot(self: @TContractState, player: ContractAddress) -> PlayerSnapshot;
     fn get_showcase_yield(self: @TContractState, player: ContractAddress) -> u64;
     fn get_badge_balances(self: @TContractState, player: ContractAddress) -> Array<(u16, u32)>;
@@ -56,6 +58,17 @@ pub trait ILootShowcase<TContractState> {
         starter_deg: u32,
         merkle_proof: Span<felt252>,
     );
+    fn align_starknet_wallet(
+        ref self: TContractState,
+        starknet_wallet: ContractAddress,
+        signature: Span<felt252>,
+        mult_bps: u16,
+        starter_ink: u64,
+        starter_exp: u32,
+        starter_adv: u32,
+        starter_deg: u32,
+        merkle_proof: Span<felt252>,
+    );
     fn claim_daily_faucet(ref self: TContractState) -> u64;
     fn claim_calendar_day(ref self: TContractState, day: u8);
     fn buy_packs(ref self: TContractState, pack_type: u8, count: u32);
@@ -68,6 +81,7 @@ pub trait ILootShowcase<TContractState> {
 
     // Owner Admin
     fn set_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
+    fn set_starknet_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
 
     // TESTNET-ONLY: remove before mainnet
     fn testnet_advance_days(ref self: TContractState, days: u8);
@@ -84,10 +98,13 @@ pub mod LootShowcase {
         StoragePointerWriteAccess,
     };
     use starknet::{
-        ContractAddress, get_block_timestamp, get_caller_address, get_tx_info,
+        ContractAddress, get_block_timestamp, get_caller_address, get_contract_address,
+        get_tx_info,
     };
     use crate::alignment::{
-        compute_eligibility_leaf, verify_evm_alignment_signature, verify_poseidon_merkle_proof,
+        compute_eligibility_leaf, compute_starknet_eligibility_leaf,
+        verify_evm_alignment_signature, verify_poseidon_merkle_proof,
+        verify_starknet_alignment_signature,
     };
     use crate::forge::resolve_forge_recipe;
     use crate::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id, validate_pack_bias};
@@ -96,8 +113,8 @@ pub mod LootShowcase {
         BASE_FAUCET_INK, CALENDAR_DAYS, MAX_BATCH_SIZE, NUM_BADGE_IDS, PACK_ADVENTURER,
         PACK_DEGEN, PACK_EXPLORER, PackStash, PlayerState, SEASON_DAYS, SEASON_DURATION_SECS,
         SECONDS_PER_DAY, ShowcaseGrid, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE,
-        decode_badge_id, effective_holder_bps, encode_badge_id, get_inscribe_cost, get_pack_cost,
-        is_wildcard_id,
+        combine_holder_mult_bps, decode_badge_id, effective_holder_bps, encode_badge_id,
+        get_inscribe_cost, get_pack_cost, is_wildcard_id,
     };
     use super::PlayerSnapshot;
 
@@ -107,6 +124,7 @@ pub mod LootShowcase {
         season_start_timestamp: u64,
         season_end_timestamp: u64,
         eligibility_merkle_root: felt252,
+        starknet_eligibility_merkle_root: felt252,
         player_states: Map<ContractAddress, PlayerState>,
         showcase_grids: Map<ContractAddress, ShowcaseGrid>,
         pack_stashes: Map<ContractAddress, PackStash>,
@@ -114,6 +132,7 @@ pub mod LootShowcase {
         badge_balances: Map<(ContractAddress, u16), u32>,
         operator_approvals: Map<(ContractAddress, ContractAddress), bool>,
         claimed_evm_addresses: Map<EthAddress, bool>,
+        claimed_starknet_addresses: Map<ContractAddress, bool>,
         showcase_transferred_owner: Map<u256, ContractAddress>,
         player_day_offsets: Map<ContractAddress, u16>,
     }
@@ -122,6 +141,7 @@ pub mod LootShowcase {
     #[derive(Drop, starknet::Event)]
     pub enum Event {
         WalletAligned: WalletAligned,
+        StarknetWalletAligned: StarknetWalletAligned,
         FaucetClaimed: FaucetClaimed,
         CalendarDayClaimed: CalendarDayClaimed,
         PacksPurchased: PacksPurchased,
@@ -140,6 +160,16 @@ pub mod LootShowcase {
         pub player: ContractAddress,
         pub evm_address: EthAddress,
         pub holder_mult_bps: u16,
+        pub starter_ink: u64,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct StarknetWalletAligned {
+        #[key]
+        pub player: ContractAddress,
+        pub starknet_wallet: ContractAddress,
+        pub added_mult_bps: u16,
+        pub combined_mult_bps: u16,
         pub starter_ink: u64,
     }
 
@@ -242,11 +272,13 @@ pub mod LootShowcase {
         owner: ContractAddress,
         season_start_timestamp: u64,
         eligibility_merkle_root: felt252,
+        starknet_eligibility_merkle_root: felt252,
     ) {
         self.owner.write(owner);
         self.season_start_timestamp.write(season_start_timestamp);
         self.season_end_timestamp.write(season_start_timestamp + SEASON_DURATION_SECS);
         self.eligibility_merkle_root.write(eligibility_merkle_root);
+        self.starknet_eligibility_merkle_root.write(starknet_eligibility_merkle_root);
     }
 
     #[generate_trait]
@@ -371,8 +403,16 @@ pub mod LootShowcase {
             )
         }
 
+        fn get_starknet_merkle_root(self: @ContractState) -> felt252 {
+            self.starknet_eligibility_merkle_root.read()
+        }
+
         fn is_evm_aligned(self: @ContractState, evm_address: EthAddress) -> bool {
             self.claimed_evm_addresses.read(evm_address)
+        }
+
+        fn is_starknet_aligned(self: @ContractState, starknet_wallet: ContractAddress) -> bool {
+            self.claimed_starknet_addresses.read(starknet_wallet)
         }
 
         fn get_player_snapshot(self: @ContractState, player: ContractAddress) -> PlayerSnapshot {
@@ -515,9 +555,10 @@ pub mod LootShowcase {
 
             self.claimed_evm_addresses.write(evm_address, true);
 
+            let combined_mult_bps = combine_holder_mult_bps(effective_holder_bps(state), mult_bps);
             state.aligned = true;
             state.showcase_minted = true;
-            state.holder_mult_bps = mult_bps;
+            state.holder_mult_bps = combined_mult_bps;
             state.ink_balance += starter_ink;
             self.player_states.write(player, state);
 
@@ -532,7 +573,72 @@ pub mod LootShowcase {
             self
                 .emit(
                     WalletAligned {
-                        player, evm_address, holder_mult_bps: mult_bps, starter_ink,
+                        player,
+                        evm_address,
+                        holder_mult_bps: combined_mult_bps,
+                        starter_ink,
+                    },
+                );
+        }
+
+        fn align_starknet_wallet(
+            ref self: ContractState,
+            starknet_wallet: ContractAddress,
+            signature: Span<felt252>,
+            mult_bps: u16,
+            starter_ink: u64,
+            starter_exp: u32,
+            starter_adv: u32,
+            starter_deg: u32,
+            merkle_proof: Span<felt252>,
+        ) {
+            let player = get_caller_address();
+            self.assert_season_active_for(player);
+            let mut state = self.player_states.read(player);
+            assert(!state.starknet_aligned, 'Starknet lane already aligned');
+            assert(!starknet_wallet.is_zero(), 'Invalid Starknet wallet');
+            assert(
+                !self.claimed_starknet_addresses.read(starknet_wallet),
+                'Starknet wallet already claimed',
+            );
+            assert(mult_bps >= 10000 && mult_bps <= 25000, 'Invalid holder multiplier');
+
+            let chain_id = get_tx_info().unbox().chain_id;
+            verify_starknet_alignment_signature(
+                starknet_wallet, player, get_contract_address(), chain_id, signature,
+            );
+
+            let leaf = compute_starknet_eligibility_leaf(
+                starknet_wallet, mult_bps, starter_ink, starter_exp, starter_adv, starter_deg,
+            );
+            let root = self.starknet_eligibility_merkle_root.read();
+            assert(verify_poseidon_merkle_proof(leaf, merkle_proof, root), 'Invalid Merkle proof');
+
+            self.claimed_starknet_addresses.write(starknet_wallet, true);
+
+            let combined_mult_bps = combine_holder_mult_bps(effective_holder_bps(state), mult_bps);
+            state.starknet_aligned = true;
+            state.showcase_minted = true;
+            state.holder_mult_bps = combined_mult_bps;
+            state.ink_balance += starter_ink;
+            self.player_states.write(player, state);
+
+            if starter_exp > 0 || starter_adv > 0 || starter_deg > 0 {
+                let mut stash = self.pack_stashes.read(player);
+                stash.explorer_packs += starter_exp;
+                stash.adventurer_packs += starter_adv;
+                stash.degen_packs += starter_deg;
+                self.pack_stashes.write(player, stash);
+            }
+
+            self
+                .emit(
+                    StarknetWalletAligned {
+                        player,
+                        starknet_wallet,
+                        added_mult_bps: mult_bps,
+                        combined_mult_bps,
+                        starter_ink,
                     },
                 );
         }
@@ -822,6 +928,11 @@ pub mod LootShowcase {
         fn set_eligibility_merkle_root(ref self: ContractState, new_root: felt252) {
             assert(get_caller_address() == self.owner.read(), 'Only owner');
             self.eligibility_merkle_root.write(new_root);
+        }
+
+        fn set_starknet_eligibility_merkle_root(ref self: ContractState, new_root: felt252) {
+            assert(get_caller_address() == self.owner.read(), 'Only owner');
+            self.starknet_eligibility_merkle_root.write(new_root);
         }
 
         fn testnet_advance_days(ref self: ContractState, days: u8) {

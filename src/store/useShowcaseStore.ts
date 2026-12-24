@@ -243,7 +243,11 @@ export interface ShowcaseState {
         | 'slots'
         | 'badges'
       >
-    >
+    >,
+    opts?: { preserveSelection?: boolean; preserveStableBadges?: boolean }
+  ) => void;
+  applyOptimisticChainUpdate: (
+    updater: (state: ShowcaseState) => Partial<ShowcaseState>
   ) => void;
   claimDailyFaucet: () => number;
   claimCalendarDay: (day: number) => boolean;
@@ -383,12 +387,62 @@ export const useShowcaseStore = create<ShowcaseState>()(
         set((state) => ({ inkBalance: state.inkBalance + Math.max(0, amount) }));
       },
 
-      hydrateFromChain: (payload) => {
+      hydrateFromChain: (payload, opts) => {
+        set((state) => {
+          let nextBadges = payload.badges ?? state.badges;
+          if (opts?.preserveStableBadges && payload.badges) {
+            const countsOf = (map: Record<string, Badge>) => {
+              const counts = new Map<string, number>();
+              for (const b of Object.values(map)) {
+                const key = `${b.tier}:${b.projectId}:${b.shape}`;
+                counts.set(key, (counts.get(key) ?? 0) + 1);
+              }
+              return counts;
+            };
+            const curCounts = countsOf(state.badges);
+            const incomingCounts = countsOf(payload.badges);
+            if (curCounts.size === incomingCounts.size) {
+              let identical = true;
+              for (const [k, v] of curCounts.entries()) {
+                if (incomingCounts.get(k) !== v) {
+                  identical = false;
+                  break;
+                }
+              }
+              if (identical) {
+                nextBadges = state.badges;
+              }
+            }
+          }
+
+          if (opts?.preserveSelection) {
+            const nextStagedBadgeId =
+              state.stagedBadgeId && nextBadges[state.stagedBadgeId]
+                ? state.stagedBadgeId
+                : null;
+            return {
+              ...state,
+              ...payload,
+              badges: nextBadges,
+              stagedSlotId: state.stagedSlotId,
+              stagedBadgeId: nextStagedBadgeId,
+            };
+          }
+
+          return {
+            ...state,
+            ...payload,
+            badges: nextBadges,
+            stagedSlotId: null,
+            stagedBadgeId: null,
+          };
+        });
+      },
+
+      applyOptimisticChainUpdate: (updater) => {
         set((state) => ({
           ...state,
-          ...payload,
-          stagedSlotId: null,
-          stagedBadgeId: null,
+          ...updater(state),
         }));
       },
 

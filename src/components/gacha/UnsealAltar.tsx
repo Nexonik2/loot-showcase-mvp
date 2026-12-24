@@ -38,9 +38,6 @@ export default function UnsealAltar({
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
   const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
   const chainMode = useChainStore((state) => state.mode);
-  const chainTxStatus = useChainStore((state) => state.txStatus);
-  const isChainPending =
-    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   // Feedback states for disabled interactions
   const [shakingKey, setShakingKey] = useState<string | null>(null);
@@ -250,29 +247,23 @@ export default function UnsealAltar({
             <Button
               type="button"
               onClick={onQuickBuyAndOpen}
-              disabled={inkBalance < currentConfig.cost || isChainPending}
+              disabled={inkBalance < currentConfig.cost}
               className={`w-full max-w-[260px] text-xs h-9 sm:h-10 px-5 font-bold rounded-xl transition-all ${
-                inkBalance >= currentConfig.cost && !isChainPending
+                inkBalance >= currentConfig.cost
                   ? `${theme.btn} relative overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] cursor-pointer active:scale-95`
                   : CONTROL_THEMES.ctaDisabled
               }`}
             >
               <span className="inline-flex items-center gap-1">
-                {isChainPending ? (
-                  'Submitting Starknet Tx...'
-                ) : (
-                  <>
-                    Quick Buy &amp; Open 1x (-{currentConfig.cost}{' '}
-                    <InkDrop
-                      className={
-                        inkBalance >= currentConfig.cost
-                          ? 'text-white fill-white/30'
-                          : 'text-neutral-500 fill-neutral-500/20'
-                      }
-                    />
-                    )
-                  </>
-                )}
+                Quick Buy &amp; Open 1x (-{currentConfig.cost}{' '}
+                <InkDrop
+                  className={
+                    inkBalance >= currentConfig.cost
+                      ? 'text-white fill-white/30'
+                      : 'text-neutral-500 fill-neutral-500/20'
+                  }
+                />
+                )
               </span>
             </Button>
           </div>

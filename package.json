@@ -9,6 +9,15 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "merkle:generate": "node scripts/generate-merkle.mjs",
+    "merkle:evm": "node scripts/generate-merkle.mjs --lane evm",
+    "merkle:starknet": "node scripts/generate-merkle.mjs --lane starknet",
+    "indexer:run": "npm --prefix indexer run index",
+    "indexer:starknet": "npm --prefix indexer run index:starknet",
+    "indexer:all": "npm --prefix indexer run index:all",
+    "indexer:score": "npm --prefix indexer run score",
+    "eligibility:pipeline": "npm --prefix indexer run index:all && npm run merkle:generate",
+    "sepolia:set-root": "node scripts/set-merkle-root.mjs",
+    "sepolia:deploy-qa-sn": "node scripts/deploy-qa-starknet-wallets.mjs",
     "deploy:sepolia": "node scripts/deploy-sepolia.mjs"
   },
   "dependencies": {

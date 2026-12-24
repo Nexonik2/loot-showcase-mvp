@@ -2,16 +2,31 @@
 
 import {
   Account,
+  BlockTag,
   CallData,
   Contract,
+  OutsideExecutionVersion,
+  RpcError,
+  TransactionExecutionStatus,
+  TransactionFinalityStatus,
   cairo,
   ec,
   type Abi,
+  type Call,
   type GetTransactionReceiptResponse,
+  type PaymasterDetails,
+  type RawArgsArray,
+  type RpcProvider,
+  type waitForTransactionOptions,
 } from 'starknet';
 import type { Badge, BadgeShape, PackType } from '@/store/useShowcaseStore';
 import abiJson from './abi.json';
-import { STARKNET_CONFIG, getRpcProvider, isContractConfigured } from './config';
+import {
+  STARKNET_CONFIG,
+  getPaymasterRpc,
+  getRpcProvider,
+  isContractConfigured,
+} from './config';
 import {
   biasToUint8,
   decodeBadgeId,
@@ -23,6 +38,7 @@ import {
   type RawShowcaseGrid,
 } from './badgeCodec';
 import type { EligibilityEntry, ParsedEvmSignature } from './evmSessionWallet';
+import type { StarknetEligibilityEntry } from './starknetWallet';
 
 export interface OnchainHydrationPayload {
   inkBalance: number;
@@ -34,6 +50,8 @@ export interface OnchainHydrationPayload {
   claimMultiplierBonus: number;
   holderMultBps: number;
   aligned: boolean;
+  evmAligned: boolean;
+  starknetAligned: boolean;
   unopenedPacks: Record<PackType, number>;
   traits: { shiny?: boolean };
   slots: Record<number, Badge | null>;
@@ -42,8 +60,81 @@ export interface OnchainHydrationPayload {
 
 export interface SessionAccountStatus {
   isDeployed: boolean;
+  deployCheckOk: boolean;
   strkBalanceWei: bigint;
 }
+
+export interface ExecutionModeOptions {
+  usePaymaster?: boolean;
+  isSessionDeployed?: boolean;
+}
+
+export interface TxExecutionResult {
+  txHash: string;
+  deployedInTx?: boolean;
+  fallbackReason?: string;
+}
+
+export interface ContractCallSpec {
+  method: string;
+  args: RawArgsArray;
+}
+
+export interface ExecutedBatchResult extends TxExecutionResult {
+  receipt: GetTransactionReceiptResponse;
+  contract: Contract;
+  provider: RpcProvider;
+}
+
+export const FAST_WAIT_OPTIONS: waitForTransactionOptions = {
+  retryInterval: 350,
+  successStates: [
+    TransactionFinalityStatus.PRE_CONFIRMED,
+    TransactionFinalityStatus.ACCEPTED_ON_L2,
+    TransactionFinalityStatus.ACCEPTED_ON_L1,
+  ],
+  errorStates: [TransactionExecutionStatus.REVERTED],
+};
+
+const EVENT_RETRY_ATTEMPTS = 6;
+const EVENT_RETRY_DELAY_MS = 350;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForFastReceipt(
+  provider: RpcProvider,
+  txHash: string
+): Promise<GetTransactionReceiptResponse> {
+  const receipt = await provider.waitForTransaction(txHash, FAST_WAIT_OPTIONS);
+  const statusRec = receipt as { execution_status?: string; revert_reason?: string } | null;
+  if (statusRec?.execution_status === 'REVERTED') {
+    throw new OnchainExecutionError(
+      statusRec.revert_reason || 'Transaction reverted onchain'
+    );
+  }
+  return receipt;
+}
+
+export class OnchainExecutionError extends Error {
+  readonly deployedInTx?: boolean;
+
+  constructor(message: string, opts?: { deployedInTx?: boolean; cause?: unknown }) {
+    super(message, opts?.cause !== undefined ? { cause: opts.cause } : undefined);
+    this.name = 'OnchainExecutionError';
+    this.deployedInTx = opts?.deployedInTx;
+  }
+}
+
+const CONTRACT_REVERT_RE =
+  /transaction execution error|execution reverted|contract error|entrypoint|panic|execute_from_outside|already claimed|already aligned|insufficient ink|season ended|not in merkle|invalid signature|invalid proof/i;
+
+const PAYMASTER_FALLBACK_RE =
+  /quota|policy|sponsor|rate.?limit|api.?key|unauthorized|forbidden|unavailable|429|401|403|exceeded|not allowed|failed to fetch|network|too many requests/i;
+
+const ALREADY_DEPLOYED_RE =
+  /already deployed|unavailable for deployment|contract.?address.?already.?exists|contract_address_already_exists/i;
 
 function getReadContract(): Contract {
   if (!isContractConfigured()) {
@@ -56,25 +147,165 @@ function getReadContract(): Contract {
   });
 }
 
-function createAccount(address: string, privateKey: string): Account {
-  return new Account({
+function createAccount(address: string, privateKey: string, withPaymaster = false): Account {
+  const paymaster = withPaymaster ? getPaymasterRpc() : null;
+  const account = new Account({
     provider: getRpcProvider(),
     address,
     signer: privateKey,
     cairoVersion: '1',
+    ...(paymaster ? { paymaster } : {}),
   });
+  if (withPaymaster) {
+    // OZ session accounts (STARKNET_CONFIG.ozAccountClassHash) are always SNIP-9 V2;
+    // cache the version to skip an extra supports_interface RPC roundtrip per sponsored tx.
+    account.getSnip9Version = () => Promise.resolve(OutsideExecutionVersion.V2);
+  }
+  return account;
 }
 
 function getWriteContract(address: string, privateKey: string): Contract {
   if (!isContractConfigured()) {
     throw new Error('LootShowcase contract is not deployed yet.');
   }
-  const account = createAccount(address, privateKey);
+  const account = createAccount(address, privateKey, false);
   return new Contract({
     abi: abiJson as Abi,
     address: STARKNET_CONFIG.contractAddress,
     providerOrAccount: account,
   });
+}
+
+export function buildSessionDeploymentData(
+  starknetAddress: string,
+  sessionPrivateKey: string
+): NonNullable<PaymasterDetails['deploymentData']> {
+  const publicKey = ec.starkCurve.getStarkKey(sessionPrivateKey);
+  return {
+    address: starknetAddress,
+    class_hash: STARKNET_CONFIG.ozAccountClassHash,
+    salt: publicKey,
+    calldata: [publicKey],
+    version: 1,
+  };
+}
+
+export function buildPaymasterDetails(params: {
+  starknetAddress: string;
+  sessionPrivateKey: string;
+  isSessionDeployed: boolean;
+}): PaymasterDetails {
+  return {
+    feeMode: { mode: 'sponsored' },
+    ...(!params.isSessionDeployed
+      ? {
+          deploymentData: buildSessionDeploymentData(
+            params.starknetAddress,
+            params.sessionPrivateKey
+          ),
+        }
+      : {}),
+  };
+}
+
+interface InspectedError {
+  hasBaseError: boolean;
+  baseCode?: number;
+  baseMessage: string;
+  baseDataText: string;
+  rawMessage: string;
+  primaryText: string;
+}
+
+function inspectRpcOrTransportError(err: unknown): InspectedError {
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  const baseError =
+    err instanceof RpcError
+      ? err.baseError
+      : typeof err === 'object' && err !== null && 'baseError' in err
+        ? (err as { baseError?: unknown }).baseError
+        : undefined;
+
+  if (baseError && typeof baseError === 'object') {
+    const rec = baseError as { code?: unknown; message?: unknown; data?: unknown };
+    const baseCode = typeof rec.code === 'number' ? rec.code : undefined;
+    const baseMessage = typeof rec.message === 'string' ? rec.message : '';
+    let baseDataText = '';
+
+    if (typeof rec.data === 'string') {
+      baseDataText = rec.data;
+    } else if (rec.data && typeof rec.data === 'object') {
+      const dataRec = rec.data as { execution_error?: unknown; revert_error?: unknown };
+      if (typeof dataRec.execution_error === 'string') {
+        baseDataText = dataRec.execution_error;
+      } else if (typeof dataRec.revert_error === 'string') {
+        baseDataText = dataRec.revert_error;
+      } else {
+        try {
+          baseDataText = JSON.stringify(rec.data);
+        } catch {
+          baseDataText = '';
+        }
+      }
+    }
+
+    const primaryText =
+      baseDataText && baseMessage && !baseDataText.includes(baseMessage)
+        ? `${baseMessage}: ${baseDataText}`
+        : baseDataText || baseMessage || rawMessage;
+
+    return {
+      hasBaseError: true,
+      baseCode,
+      baseMessage,
+      baseDataText,
+      rawMessage,
+      primaryText,
+    };
+  }
+
+  return {
+    hasBaseError: false,
+    baseMessage: '',
+    baseDataText: '',
+    rawMessage,
+    primaryText: rawMessage,
+  };
+}
+
+export function extractPaymasterErrorReason(err: unknown): string {
+  const info = inspectRpcOrTransportError(err);
+  let text = info.primaryText;
+  if (!info.hasBaseError && /^RPC:\s*\S+\s+with params/i.test(text)) {
+    const msgMatch = text.match(/\bMessage:\s*(.+)$/is);
+    if (msgMatch?.[1]) {
+      text = msgMatch[1];
+    }
+  }
+  const normalized = text.replace(/\s+/g, ' ').trim() || 'Transaction execution failed';
+  if (normalized.length > 160) {
+    return `${normalized.slice(0, 157)}...`;
+  }
+  return normalized;
+}
+
+export function isPaymasterFallbackEligibleError(err: unknown): boolean {
+  const info = inspectRpcOrTransportError(err);
+
+  if (info.hasBaseError) {
+    if (info.baseCode === 151 || info.baseCode === 40) {
+      return false;
+    }
+    if (CONTRACT_REVERT_RE.test(info.primaryText)) {
+      return false;
+    }
+    return PAYMASTER_FALLBACK_RE.test(info.primaryText);
+  }
+
+  if (CONTRACT_REVERT_RE.test(info.rawMessage)) {
+    return false;
+  }
+  return PAYMASTER_FALLBACK_RE.test(info.rawMessage);
 }
 
 function findParsedEvents(
@@ -94,16 +325,138 @@ function findParsedEvents(
   return matches;
 }
 
+async function findParsedEventsWithRetry(
+  provider: RpcProvider,
+  contract: Contract,
+  txHash: string,
+  initialReceipt: GetTransactionReceiptResponse,
+  suffix: string
+): Promise<Array<Record<string, unknown>>> {
+  let events = findParsedEvents(contract, initialReceipt, suffix);
+  if (events.length > 0) return events;
+
+  for (let attempt = 0; attempt < EVENT_RETRY_ATTEMPTS; attempt += 1) {
+    await sleep(EVENT_RETRY_DELAY_MS);
+    try {
+      const freshReceipt = await provider.getTransactionReceipt(txHash);
+      events = findParsedEvents(contract, freshReceipt, suffix);
+      if (events.length > 0) return events;
+    } catch {
+      // Keep polling until attempts are exhausted
+    }
+  }
+
+  return events;
+}
+
+export function parseOpenedBadgesFromEvents(
+  events: ReadonlyArray<Record<string, unknown>>,
+  txHash: string
+): Badge[] {
+  const pulledBadges: Badge[] = [];
+  for (const evt of events) {
+    const rawIds = evt.badge_ids;
+    if (Array.isArray(rawIds)) {
+      rawIds.forEach((rawId, idx) => {
+        const badgeId = Number(rawId);
+        const decoded = decodeBadgeId(badgeId);
+        pulledBadges.push({
+          id: `pull-${txHash.slice(-6)}-${idx}-${badgeId}`,
+          tier: decoded.tier,
+          projectId: decoded.projectId,
+          shape: decoded.shape,
+        });
+      });
+    }
+  }
+  return pulledBadges;
+}
+
+export async function parseOpenedBadgesFromReceipt(
+  provider: RpcProvider,
+  contract: Contract,
+  receipt: GetTransactionReceiptResponse,
+  txHash: string
+): Promise<Badge[]> {
+  const events = await findParsedEventsWithRetry(
+    provider,
+    contract,
+    txHash,
+    receipt,
+    'PacksOpened'
+  );
+  return parseOpenedBadgesFromEvents(events, txHash);
+}
+
+export function parseForgedBadgesFromEvents(
+  events: ReadonlyArray<Record<string, unknown>>,
+  txHash: string
+): Badge[] {
+  return events.map((evt, idx) => {
+    const outId = Number(evt.output_badge_id ?? 0);
+    const decoded = decodeBadgeId(outId);
+    return {
+      id: `forged-${txHash.slice(-6)}-${idx}-${outId}`,
+      tier: decoded.tier,
+      projectId: decoded.projectId,
+      shape: decoded.shape,
+    };
+  });
+}
+
+export async function parseForgedBadgesFromReceipt(
+  provider: RpcProvider,
+  contract: Contract,
+  receipt: GetTransactionReceiptResponse,
+  txHash: string
+): Promise<Badge[]> {
+  const events = await findParsedEventsWithRetry(
+    provider,
+    contract,
+    txHash,
+    receipt,
+    'BadgeForged'
+  );
+  return parseForgedBadgesFromEvents(events, txHash);
+}
+
+function isContractNotFoundError(err: unknown): boolean {
+  if (err instanceof RpcError && err.code === 20) return true;
+  const info = inspectRpcOrTransportError(err);
+  if (info.baseCode === 20) return true;
+  return /contract not found|contract_not_found/i.test(info.primaryText);
+}
+
 export async function fetchSessionAccountStatus(
   starknetAddress: string
 ): Promise<SessionAccountStatus> {
   const provider = getRpcProvider();
   let isDeployed: boolean;
+  let deployCheckOk: boolean;
+
   try {
-    const classHash = await provider.getClassHashAt(starknetAddress);
+    const classHash = await provider.getClassHashAt(starknetAddress, BlockTag.PRE_CONFIRMED);
     isDeployed = Boolean(classHash && BigInt(classHash) !== 0n);
-  } catch {
-    isDeployed = false;
+    deployCheckOk = true;
+  } catch (err) {
+    if (isContractNotFoundError(err)) {
+      isDeployed = false;
+      deployCheckOk = true;
+    } else {
+      try {
+        const classHash = await provider.getClassHashAt(starknetAddress, BlockTag.LATEST);
+        isDeployed = Boolean(classHash && BigInt(classHash) !== 0n);
+        deployCheckOk = true;
+      } catch (fallbackErr) {
+        if (isContractNotFoundError(fallbackErr)) {
+          isDeployed = false;
+          deployCheckOk = true;
+        } else {
+          isDeployed = false;
+          deployCheckOk = false;
+        }
+      }
+    }
   }
 
   let strkBalanceWei: bigint;
@@ -120,33 +473,278 @@ export async function fetchSessionAccountStatus(
     strkBalanceWei = 0n;
   }
 
-  return { isDeployed, strkBalanceWei };
+  return { isDeployed, deployCheckOk, strkBalanceWei };
 }
 
-export async function deployStarknetSessionAccount(
-  sessionPrivateKey: string,
-  starknetAddress: string
-): Promise<{ txHash: string }> {
+async function deploySelfFunded(
+  starknetAddress: string,
+  sessionPrivateKey: string
+): Promise<string> {
   const provider = getRpcProvider();
   const publicKey = ec.starkCurve.getStarkKey(sessionPrivateKey);
-  const account = createAccount(starknetAddress, sessionPrivateKey);
+  const account = createAccount(starknetAddress, sessionPrivateKey, false);
   const { transaction_hash } = await account.deployAccount({
     classHash: STARKNET_CONFIG.ozAccountClassHash,
     constructorCalldata: CallData.compile({ publicKey }),
     addressSalt: publicKey,
   });
-  await provider.waitForTransaction(transaction_hash);
-  return { txHash: transaction_hash };
+  await waitForFastReceipt(provider, transaction_hash);
+  return transaction_hash;
+}
+
+async function executeSelfFundedContractCalls(params: {
+  starknetAddress: string;
+  sessionPrivateKey: string;
+  calls: ReadonlyArray<ContractCallSpec>;
+}): Promise<ExecutedBatchResult> {
+  const provider = getRpcProvider();
+  if (params.calls.length === 1) {
+    const contract = getWriteContract(params.starknetAddress, params.sessionPrivateKey);
+    const { transaction_hash } = await contract.invoke(params.calls[0].method, params.calls[0].args);
+    const receipt = await waitForFastReceipt(provider, transaction_hash);
+    return { txHash: transaction_hash, receipt, contract, provider };
+  }
+
+  const readContract = getReadContract();
+  const populatedCalls: Call[] = params.calls.map((spec) =>
+    readContract.populate(spec.method, spec.args)
+  );
+  const account = createAccount(params.starknetAddress, params.sessionPrivateKey, false);
+  const { transaction_hash } = await account.execute(populatedCalls);
+  const receipt = await waitForFastReceipt(provider, transaction_hash);
+  return { txHash: transaction_hash, receipt, contract: readContract, provider };
+}
+
+export async function executeContractCalls(params: {
+  starknetAddress: string;
+  sessionPrivateKey: string;
+  calls: ReadonlyArray<ContractCallSpec>;
+  execOpts?: ExecutionModeOptions;
+}): Promise<ExecutedBatchResult> {
+  if (!isContractConfigured()) {
+    throw new Error('LootShowcase contract is not deployed yet.');
+  }
+  if (params.calls.length === 0) {
+    throw new Error('executeContractCalls requires at least one call.');
+  }
+
+  const provider = getRpcProvider();
+  const paymaster = getPaymasterRpc();
+  const shouldUsePaymaster = params.execOpts?.usePaymaster !== false && paymaster !== null;
+
+  if (!shouldUsePaymaster) {
+    return executeSelfFundedContractCalls(params);
+  }
+
+  const isSessionDeployed = Boolean(params.execOpts?.isSessionDeployed);
+  const account = createAccount(params.starknetAddress, params.sessionPrivateKey, true);
+  const readContract = getReadContract();
+  const populatedCalls: Call[] = params.calls.map((spec) =>
+    readContract.populate(spec.method, spec.args)
+  );
+
+  const runSponsored = async (deployedFlag: boolean): Promise<ExecutedBatchResult> => {
+    const details = buildPaymasterDetails({
+      starknetAddress: params.starknetAddress,
+      sessionPrivateKey: params.sessionPrivateKey,
+      isSessionDeployed: deployedFlag,
+    });
+    const { transaction_hash } = await account.executePaymasterTransaction(populatedCalls, details);
+    const receipt = await waitForFastReceipt(provider, transaction_hash);
+    return {
+      txHash: transaction_hash,
+      receipt,
+      contract: readContract,
+      provider,
+      deployedInTx: !deployedFlag,
+    };
+  };
+
+  try {
+    return await runSponsored(isSessionDeployed);
+  } catch (err) {
+    const info = inspectRpcOrTransportError(err);
+    const reason = extractPaymasterErrorReason(err);
+    const fallbackEligible = isPaymasterFallbackEligibleError(err);
+    const maybeAlreadyDeployed =
+      !isSessionDeployed &&
+      (ALREADY_DEPLOYED_RE.test(info.primaryText) || ALREADY_DEPLOYED_RE.test(reason));
+
+    if (!fallbackEligible && !maybeAlreadyDeployed) {
+      throw new OnchainExecutionError(reason, { cause: err });
+    }
+
+    const acct = await fetchSessionAccountStatus(params.starknetAddress);
+
+    if (acct.deployCheckOk && acct.isDeployed && !isSessionDeployed) {
+      try {
+        const retried = await runSponsored(true);
+        return { ...retried, deployedInTx: true };
+      } catch (retryErr) {
+        const retryReason = extractPaymasterErrorReason(retryErr);
+        if (!isPaymasterFallbackEligibleError(retryErr)) {
+          throw new OnchainExecutionError(retryReason, {
+            deployedInTx: true,
+            cause: retryErr,
+          });
+        }
+        if (acct.strkBalanceWei > 0n) {
+          try {
+            const selfRes = await executeSelfFundedContractCalls(params);
+            return {
+              ...selfRes,
+              deployedInTx: true,
+              fallbackReason: retryReason,
+            };
+          } catch (invokeErr) {
+            throw new OnchainExecutionError(extractPaymasterErrorReason(invokeErr), {
+              deployedInTx: true,
+              cause: invokeErr,
+            });
+          }
+        }
+        throw new OnchainExecutionError(
+          `AVNU Paymaster rejected sponsorship (${retryReason}). Switch to Self-Funded STRK Mode in Wallet and fund Sepolia STRK to continue.`,
+          { deployedInTx: true, cause: retryErr }
+        );
+      }
+    }
+
+    if (!fallbackEligible) {
+      throw new OnchainExecutionError(reason, {
+        deployedInTx: acct.deployCheckOk ? acct.isDeployed : undefined,
+        cause: err,
+      });
+    }
+
+    if (acct.strkBalanceWei > 0n) {
+      let deployedHere = false;
+      if (!acct.isDeployed) {
+        await deploySelfFunded(params.starknetAddress, params.sessionPrivateKey);
+        deployedHere = true;
+      }
+      try {
+        const selfRes = await executeSelfFundedContractCalls(params);
+        return {
+          ...selfRes,
+          deployedInTx: deployedHere,
+          fallbackReason: reason,
+        };
+      } catch (invokeErr) {
+        throw new OnchainExecutionError(extractPaymasterErrorReason(invokeErr), {
+          deployedInTx: deployedHere || (acct.deployCheckOk && acct.isDeployed) || undefined,
+          cause: invokeErr,
+        });
+      }
+    }
+
+    throw new OnchainExecutionError(
+      `AVNU Paymaster rejected sponsorship (${reason}). Switch to Self-Funded STRK Mode in Wallet and fund Sepolia STRK to continue.`,
+      {
+        deployedInTx: acct.deployCheckOk ? acct.isDeployed : undefined,
+        cause: err,
+      }
+    );
+  }
+}
+
+async function executeContractWrite(params: {
+  starknetAddress: string;
+  sessionPrivateKey: string;
+  method: string;
+  args: RawArgsArray;
+  execOpts?: ExecutionModeOptions;
+}): Promise<ExecutedBatchResult> {
+  return executeContractCalls({
+    starknetAddress: params.starknetAddress,
+    sessionPrivateKey: params.sessionPrivateKey,
+    calls: [{ method: params.method, args: params.args }],
+    execOpts: params.execOpts,
+  });
+}
+
+export async function deployStarknetSessionAccount(
+  sessionPrivateKey: string,
+  starknetAddress: string,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult> {
+  const provider = getRpcProvider();
+  const paymaster = getPaymasterRpc();
+  const shouldUsePaymaster = execOpts?.usePaymaster !== false && paymaster !== null;
+
+  if (!shouldUsePaymaster) {
+    const txHash = await deploySelfFunded(starknetAddress, sessionPrivateKey);
+    return { txHash, deployedInTx: true };
+  }
+
+  const account = createAccount(starknetAddress, sessionPrivateKey, true);
+  const details = buildPaymasterDetails({
+    starknetAddress,
+    sessionPrivateKey,
+    isSessionDeployed: false,
+  });
+
+  try {
+    const { transaction_hash } = await account.executePaymasterTransaction([], details);
+    await waitForFastReceipt(provider, transaction_hash);
+    return { txHash: transaction_hash, deployedInTx: true };
+  } catch (err) {
+    const info = inspectRpcOrTransportError(err);
+    const reason = extractPaymasterErrorReason(err);
+    const fallbackEligible = isPaymasterFallbackEligibleError(err);
+    const maybeAlreadyDeployed =
+      ALREADY_DEPLOYED_RE.test(info.primaryText) || ALREADY_DEPLOYED_RE.test(reason);
+
+    if (!fallbackEligible && !maybeAlreadyDeployed) {
+      throw new OnchainExecutionError(reason, { cause: err });
+    }
+
+    const acct = await fetchSessionAccountStatus(starknetAddress);
+    if (acct.deployCheckOk && acct.isDeployed) {
+      return { txHash: '', deployedInTx: true };
+    }
+
+    if (!fallbackEligible) {
+      throw new OnchainExecutionError(reason, { cause: err });
+    }
+
+    if (acct.strkBalanceWei > 0n) {
+      const txHash = await deploySelfFunded(starknetAddress, sessionPrivateKey);
+      return { txHash, deployedInTx: true, fallbackReason: reason };
+    }
+
+    throw new OnchainExecutionError(
+      `AVNU Paymaster rejected sponsorship (${reason}). Switch to Self-Funded STRK Mode in Wallet and fund Sepolia STRK to continue.`,
+      { deployedInTx: acct.deployCheckOk ? acct.isDeployed : undefined, cause: err }
+    );
+  }
 }
 
 export async function fetchOnchainPlayerData(
   starknetAddress: string
 ): Promise<OnchainHydrationPayload> {
   const contract = getReadContract();
-  const [snapshotRaw, balancesRaw] = await Promise.all([
-    contract.call('get_player_snapshot', [starknetAddress]),
-    contract.call('get_badge_balances', [starknetAddress]),
-  ]);
+  let snapshotRaw: unknown;
+  let balancesRaw: unknown;
+  try {
+    [snapshotRaw, balancesRaw] = await Promise.all([
+      contract.call('get_player_snapshot', [starknetAddress], {
+        blockIdentifier: BlockTag.PRE_CONFIRMED,
+      }),
+      contract.call('get_badge_balances', [starknetAddress], {
+        blockIdentifier: BlockTag.PRE_CONFIRMED,
+      }),
+    ]);
+  } catch {
+    [snapshotRaw, balancesRaw] = await Promise.all([
+      contract.call('get_player_snapshot', [starknetAddress], {
+        blockIdentifier: BlockTag.LATEST,
+      }),
+      contract.call('get_badge_balances', [starknetAddress], {
+        blockIdentifier: BlockTag.LATEST,
+      }),
+    ]);
+  }
 
   const snap = snapshotRaw as unknown as {
     state: {
@@ -158,6 +756,7 @@ export async function fetchOnchainPlayerData(
       calendar_claimed_mask: bigint | number;
       shiny: boolean;
       aligned: boolean;
+      starknet_aligned?: boolean;
     };
     showcase: RawShowcaseGrid;
     pack_stash: {
@@ -187,6 +786,9 @@ export async function fetchOnchainPlayerData(
     }
   }
 
+  const evmAligned = Boolean(snap.state.aligned);
+  const starknetAligned = Boolean(snap.state.starknet_aligned);
+
   return {
     inkBalance: Number(snap.state.ink_balance ?? 0),
     currentDay,
@@ -196,7 +798,9 @@ export async function fetchOnchainPlayerData(
     isDailyFaucetClaimed: lastClaimDay >= currentDay && currentDay > 0,
     claimMultiplierBonus: Number(snap.state.calendar_boost_pct ?? 0) / 100,
     holderMultBps: holderMultBps === 0 ? 10000 : holderMultBps,
-    aligned: Boolean(snap.state.aligned),
+    aligned: evmAligned || starknetAligned,
+    evmAligned,
+    starknetAligned,
     unopenedPacks: {
       explorer: Number(snap.pack_stash.explorer_packs ?? 0),
       adventurer: Number(snap.pack_stash.adventurer_packs ?? 0),
@@ -216,109 +820,81 @@ export async function executeAlignEvmWallet(params: {
   evmAddress: string;
   signature: ParsedEvmSignature;
   eligibility: EligibilityEntry;
-}): Promise<{ txHash: string }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(params.starknetAddress, params.sessionPrivateKey);
-  const { transaction_hash } = await contract.invoke('align_evm_wallet', [
-    params.evmAddress,
-    cairo.uint256(params.signature.sigR),
-    cairo.uint256(params.signature.sigS),
-    params.signature.yParity,
-    params.eligibility.multBps,
-    params.eligibility.starterInk,
-    params.eligibility.starterExp,
-    params.eligibility.starterAdv,
-    params.eligibility.starterDeg,
-    params.eligibility.proof,
-  ]);
-  await provider.waitForTransaction(transaction_hash);
-  return { txHash: transaction_hash };
+  execOpts?: ExecutionModeOptions;
+}): Promise<TxExecutionResult> {
+  const { txHash, deployedInTx, fallbackReason } = await executeContractWrite({
+    starknetAddress: params.starknetAddress,
+    sessionPrivateKey: params.sessionPrivateKey,
+    method: 'align_evm_wallet',
+    args: [
+      params.evmAddress,
+      cairo.uint256(params.signature.sigR),
+      cairo.uint256(params.signature.sigS),
+      params.signature.yParity,
+      params.eligibility.multBps,
+      params.eligibility.starterInk,
+      params.eligibility.starterExp,
+      params.eligibility.starterAdv,
+      params.eligibility.starterDeg,
+      params.eligibility.proof,
+    ],
+    execOpts: params.execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
 }
 
-export async function executeClaimDailyFaucet(
-  starknetAddress: string,
-  sessionPrivateKey: string
-): Promise<{ txHash: string }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
-  const { transaction_hash } = await contract.invoke('claim_daily_faucet', []);
-  await provider.waitForTransaction(transaction_hash);
-  return { txHash: transaction_hash };
+export async function executeAlignStarknetWallet(params: {
+  starknetAddress: string;
+  sessionPrivateKey: string;
+  linkedStarknetWallet: string;
+  signature: string[];
+  eligibility: StarknetEligibilityEntry;
+  execOpts?: ExecutionModeOptions;
+}): Promise<TxExecutionResult> {
+  const { txHash, deployedInTx, fallbackReason } = await executeContractWrite({
+    starknetAddress: params.starknetAddress,
+    sessionPrivateKey: params.sessionPrivateKey,
+    method: 'align_starknet_wallet',
+    args: [
+      params.linkedStarknetWallet,
+      params.signature,
+      params.eligibility.multBps,
+      params.eligibility.starterInk,
+      params.eligibility.starterExp,
+      params.eligibility.starterAdv,
+      params.eligibility.starterDeg,
+      params.eligibility.proof,
+    ],
+    execOpts: params.execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
 }
 
-export async function executeClaimCalendarDay(
-  starknetAddress: string,
-  sessionPrivateKey: string,
-  day: number
-): Promise<{ txHash: string }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
-  const { transaction_hash } = await contract.invoke('claim_calendar_day', [day]);
-  await provider.waitForTransaction(transaction_hash);
-  return { txHash: transaction_hash };
+// Pure call-spec builders for single writes and multicall batching
+export function buildClaimDailyFaucetCall(): ContractCallSpec {
+  return { method: 'claim_daily_faucet', args: [] };
 }
 
-export async function executeBuyPacks(
-  starknetAddress: string,
-  sessionPrivateKey: string,
-  packType: PackType,
-  count: number
-): Promise<{ txHash: string }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
-  const { transaction_hash } = await contract.invoke('buy_packs', [
-    packTypeToUint8(packType),
-    count,
-  ]);
-  await provider.waitForTransaction(transaction_hash);
-  return { txHash: transaction_hash };
+export function buildClaimCalendarDayCall(day: number): ContractCallSpec {
+  return { method: 'claim_calendar_day', args: [day] };
 }
 
-export async function executeOpenPacksBatch(
-  starknetAddress: string,
-  sessionPrivateKey: string,
+export function buildBuyPacksCall(packType: PackType, count: number): ContractCallSpec {
+  return { method: 'buy_packs', args: [packTypeToUint8(packType), count] };
+}
+
+export function buildOpenPacksBatchCall(
   packType: PackType,
   count: number,
   affiliation?: { shape?: BadgeShape; projectId?: string }
-): Promise<{ txHash: string; badges: Badge[] }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
-  const { transaction_hash } = await contract.invoke('open_packs_batch', [
-    packTypeToUint8(packType),
-    count,
-    biasToUint8(packType, affiliation),
-  ]);
-  const receipt = await provider.waitForTransaction(transaction_hash);
-  const events = findParsedEvents(contract, receipt, 'PacksOpened');
-
-  const pulledBadges: Badge[] = [];
-  for (const evt of events) {
-    const rawIds = evt.badge_ids;
-    if (Array.isArray(rawIds)) {
-      rawIds.forEach((rawId, idx) => {
-        const badgeId = Number(rawId);
-        const decoded = decodeBadgeId(badgeId);
-        pulledBadges.push({
-          id: `pull-${transaction_hash.slice(-6)}-${idx}-${badgeId}`,
-          tier: decoded.tier,
-          projectId: decoded.projectId,
-          shape: decoded.shape,
-        });
-      });
-    }
-  }
-
-  return { txHash: transaction_hash, badges: pulledBadges };
+): ContractCallSpec {
+  return {
+    method: 'open_packs_batch',
+    args: [packTypeToUint8(packType), count, biasToUint8(packType, affiliation)],
+  };
 }
 
-export async function executeForgeBatch(
-  starknetAddress: string,
-  sessionPrivateKey: string,
-  trios: ReadonlyArray<ReadonlyArray<Badge>>
-): Promise<{ txHash: string; badges: Badge[] }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
-
+export function buildForgeBatchCall(trios: ReadonlyArray<ReadonlyArray<Badge>>): ContractCallSpec {
   const encodedTrios = trios.map((trio) => {
     if (trio.length !== 3) {
       throw new Error('Forge trio must contain exactly 3 badges');
@@ -330,55 +906,192 @@ export async function executeForgeBatch(
     ] as const;
   });
 
-  const invokeRes =
-    encodedTrios.length === 1
-      ? await contract.invoke('forge_badges', [
-          encodedTrios[0][0],
-          encodedTrios[0][1],
-          encodedTrios[0][2],
-        ])
-      : await contract.invoke('forge_batch', [
-          encodedTrios.map(([b1, b2, b3]) => ({ 0: b1, 1: b2, 2: b3 })),
-        ]);
-
-  const receipt = await provider.waitForTransaction(invokeRes.transaction_hash);
-  const events = findParsedEvents(contract, receipt, 'BadgeForged');
-  const mintedBadges: Badge[] = events.map((evt, idx) => {
-    const outId = Number(evt.output_badge_id ?? 0);
-    const decoded = decodeBadgeId(outId);
+  if (encodedTrios.length === 1) {
     return {
-      id: `forged-${invokeRes.transaction_hash.slice(-6)}-${idx}-${outId}`,
-      tier: decoded.tier,
-      projectId: decoded.projectId,
-      shape: decoded.shape,
+      method: 'forge_badges',
+      args: [encodedTrios[0][0], encodedTrios[0][1], encodedTrios[0][2]],
     };
-  });
+  }
 
-  return { txHash: invokeRes.transaction_hash, badges: mintedBadges };
+  return {
+    method: 'forge_batch',
+    args: [encodedTrios.map(([b1, b2, b3]) => ({ 0: b1, 1: b2, 2: b3 }))],
+  };
+}
+
+export function buildInscribeSlotCall(slotId: number, badge: Badge): ContractCallSpec {
+  const badgeId = encodeBadgeId(badge.tier, badge.projectId, badge.shape);
+  return { method: 'inscribe_slot', args: [slotId, badgeId] };
+}
+
+export function buildTestnetAdvanceDaysCall(days: number): ContractCallSpec {
+  return { method: 'testnet_advance_days', args: [days] };
+}
+
+export async function executeClaimDailyFaucet(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult> {
+  const spec = buildClaimDailyFaucetCall();
+  const { txHash, deployedInTx, fallbackReason } = await executeContractWrite({
+    starknetAddress,
+    sessionPrivateKey,
+    method: spec.method,
+    args: spec.args,
+    execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
+}
+
+export async function executeClaimCalendarDay(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  day: number,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult> {
+  const spec = buildClaimCalendarDayCall(day);
+  const { txHash, deployedInTx, fallbackReason } = await executeContractWrite({
+    starknetAddress,
+    sessionPrivateKey,
+    method: spec.method,
+    args: spec.args,
+    execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
+}
+
+export async function executeClaimCalendarDaysBatch(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  days: ReadonlyArray<number>,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult> {
+  const calls = days.map((day) => buildClaimCalendarDayCall(day));
+  const { txHash, deployedInTx, fallbackReason } = await executeContractCalls({
+    starknetAddress,
+    sessionPrivateKey,
+    calls,
+    execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
+}
+
+export async function executeBuyPacks(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  packType: PackType,
+  count: number,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult> {
+  const spec = buildBuyPacksCall(packType, count);
+  const { txHash, deployedInTx, fallbackReason } = await executeContractWrite({
+    starknetAddress,
+    sessionPrivateKey,
+    method: spec.method,
+    args: spec.args,
+    execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
+}
+
+export async function executeOpenPacksBatch(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  packType: PackType,
+  count: number,
+  affiliation?: { shape?: BadgeShape; projectId?: string },
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { badges: Badge[] }> {
+  const spec = buildOpenPacksBatchCall(packType, count, affiliation);
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractWrite({
+      starknetAddress,
+      sessionPrivateKey,
+      method: spec.method,
+      args: spec.args,
+      execOpts,
+    });
+
+  const pulledBadges = await parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, badges: pulledBadges, deployedInTx, fallbackReason };
+}
+
+export async function executeQuickBuyAndOpen(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  packType: PackType,
+  count: number,
+  affiliation?: { shape?: BadgeShape; projectId?: string },
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { badges: Badge[] }> {
+  const calls = [
+    buildBuyPacksCall(packType, count),
+    buildOpenPacksBatchCall(packType, count, affiliation),
+  ];
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractCalls({
+      starknetAddress,
+      sessionPrivateKey,
+      calls,
+      execOpts,
+    });
+
+  const pulledBadges = await parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, badges: pulledBadges, deployedInTx, fallbackReason };
+}
+
+export async function executeForgeBatch(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  trios: ReadonlyArray<ReadonlyArray<Badge>>,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { badges: Badge[] }> {
+  const spec = buildForgeBatchCall(trios);
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractWrite({
+      starknetAddress,
+      sessionPrivateKey,
+      method: spec.method,
+      args: spec.args,
+      execOpts,
+    });
+
+  const mintedBadges = await parseForgedBadgesFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, badges: mintedBadges, deployedInTx, fallbackReason };
 }
 
 export async function executeInscribeSlot(
   starknetAddress: string,
   sessionPrivateKey: string,
   slotId: number,
-  badge: Badge
-): Promise<{ txHash: string }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
-  const badgeId = encodeBadgeId(badge.tier, badge.projectId, badge.shape);
-  const { transaction_hash } = await contract.invoke('inscribe_slot', [slotId, badgeId]);
-  await provider.waitForTransaction(transaction_hash);
-  return { txHash: transaction_hash };
+  badge: Badge,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult> {
+  const spec = buildInscribeSlotCall(slotId, badge);
+  const { txHash, deployedInTx, fallbackReason } = await executeContractWrite({
+    starknetAddress,
+    sessionPrivateKey,
+    method: spec.method,
+    args: spec.args,
+    execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
 }
 
 export async function executeTestnetAdvanceDays(
   starknetAddress: string,
   sessionPrivateKey: string,
-  days: number
-): Promise<{ txHash: string }> {
-  const provider = getRpcProvider();
-  const contract = getWriteContract(starknetAddress, sessionPrivateKey);
-  const { transaction_hash } = await contract.invoke('testnet_advance_days', [days]);
-  await provider.waitForTransaction(transaction_hash);
-  return { txHash: transaction_hash };
+  days: number,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult> {
+  const spec = buildTestnetAdvanceDaysCall(days);
+  const { txHash, deployedInTx, fallbackReason } = await executeContractWrite({
+    starknetAddress,
+    sessionPrivateKey,
+    method: spec.method,
+    args: spec.args,
+    execOpts,
+  });
+  return { txHash, deployedInTx, fallbackReason };
 }

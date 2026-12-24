@@ -41,10 +41,12 @@ export default function DashboardHeader({
   const chainMode = useChainStore((state) => state.mode);
   const starknetAddress = useChainStore((state) => state.starknetAddress);
   const chainTxStatus = useChainStore((state) => state.txStatus);
+  const pendingTxCount = useChainStore((state) => state.pendingTxCount);
+  const isWalletModalOpen = useChainStore((state) => state.isWalletModalOpen);
+  const setWalletModalOpen = useChainStore((state) => state.setWalletModalOpen);
   const refreshAccountAndState = useChainStore((state) => state.refreshAccountAndState);
 
   const [epochTimeRemaining, setEpochTimeRemaining] = useState<string>('');
-  const [isWalletOpen, setIsWalletOpen] = useState<boolean>(false);
 
   // Sync Starknet Sepolia state on initial load when Sepolia mode is active
   useEffect(() => {
@@ -197,7 +199,7 @@ export default function DashboardHeader({
         <div className="flex items-center justify-end gap-1.5 sm:gap-2 lg:gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => setIsWalletOpen(true)}
+            onClick={() => setWalletModalOpen(true)}
             title="Switch Sandbox / Starknet Sepolia or Connect EVM Wallet"
             className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3 rounded-xl border flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer active:scale-95 shrink-0 ${
               chainMode === 'sepolia'
@@ -205,7 +207,7 @@ export default function DashboardHeader({
                 : `${CONTROL_THEMES.chipIdle}`
             }`}
           >
-            {chainTxStatus === 'submitting' || chainTxStatus === 'signing' ? (
+            {pendingTxCount > 0 || chainTxStatus === 'submitting' || chainTxStatus === 'signing' ? (
               <Loader2 size={12} className="animate-spin text-emerald-400 shrink-0" />
             ) : chainMode === 'sepolia' ? (
               <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
@@ -214,9 +216,13 @@ export default function DashboardHeader({
             )}
             <span className="whitespace-nowrap hidden sm:inline">
               {chainMode === 'sepolia'
-                ? starknetAddress
-                  ? truncateAddress(starknetAddress)
-                  : 'Sepolia'
+                ? pendingTxCount > 0
+                  ? pendingTxCount > 1
+                    ? `Syncing (${pendingTxCount})`
+                    : 'Syncing'
+                  : starknetAddress
+                    ? truncateAddress(starknetAddress)
+                    : 'Sepolia'
                 : 'Sandbox'}
             </span>
           </button>
@@ -318,7 +324,7 @@ export default function DashboardHeader({
           </div>
         </div>
       </div>
-      <StarknetWalletModal isOpen={isWalletOpen} onClose={() => setIsWalletOpen(false)} />
+      <StarknetWalletModal isOpen={isWalletModalOpen} onClose={() => setWalletModalOpen(false)} />
     </>
   );
 }

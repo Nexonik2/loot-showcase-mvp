@@ -21,6 +21,7 @@ import Gacha from './Gacha';
 import MobileBottomNav, { type MobileTab } from './dashboard/MobileBottomNav';
 import { Button } from '@/components/ui/button';
 import QuestProgressToast from '@/components/rewards/QuestProgressToast';
+import StarknetTxToast from '@/components/starknet/StarknetTxToast';
 import RewardsModal from './rewards/RewardsModal';
 import {
   SURFACE_THEMES,
@@ -363,6 +364,7 @@ export default function Dashboard() {
       />
 
       <QuestProgressToast />
+      <StarknetTxToast />
 
       <div className="relative z-10 w-full max-w-screen-2xl mx-auto px-3 sm:px-6 lg:px-8 py-2 lg:py-4 pb-24 lg:pb-6 flex flex-col gap-2.5 sm:gap-3.5">
         {/* Sticky Navigation Header & Public Feed */}

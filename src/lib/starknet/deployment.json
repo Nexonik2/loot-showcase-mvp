@@ -3,9 +3,11 @@
   "rpcUrl": "https://starknet-sepolia.drpc.org",
   "ozAccountClassHash": "0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564",
   "deployerAddress": "0x069934ef93f113f7a734b8cf844290842643613e8128410e516c96fccbc40fc1",
-  "contractAddress": "0x075510b6fe321c2ed125314283f1f4e3e4ba2b58d9bc4383886cc300b1ca0b2c",
-  "classHash": "0x6c997a42575fcea58f54f1a988876519c4e4918c5e416d8daec03813d99a0d2",
-  "seasonStartTimestamp": 1797862558,
-  "eligibilityMerkleRoot": "0x25ab9fcd88fb9eeb4c66179969dbcdb59ac924a744278d86f5a8d7c0fb85c9d",
-  "deployedAt": "2026-12-21T14:17:05.446Z"
+  "contractAddress": "0x045f60fab9d6885422ea8944eeca5ece4f13e56394cb168ce8e7001bf29920b9",
+  "classHash": "0x447457039d36f13b2450897b3f23b6f2d64c4b3b482c42b91c6927bec61a34a",
+  "seasonStartTimestamp": 1797884892,
+  "eligibilityMerkleRoot": "0x4f1c2dff8e6bdc5706d67db056f1e698ece336b1d6ec7c0e4dee6c66317d5e9",
+  "deployedAt": "2026-12-21T20:29:20.296Z",
+  "merkleRootUpdatedAt": "2026-12-21T20:31:02.540Z",
+  "starknetEligibilityMerkleRoot": "0x44bc873d3d2d48d0fb88fbc1a10d094a8e1071ab1d992fb54af45fd45a0fc01"
 }

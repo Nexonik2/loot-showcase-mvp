@@ -1,0 +1,88 @@
+{
+  "version": 2,
+  "lane": "starknet",
+  "root": "0x44bc873d3d2d48d0fb88fbc1a10d094a8e1071ab1d992fb54af45fd45a0fc01",
+  "generatedAt": "2026-12-21T20:30:54.798Z",
+  "totalWallets": 3895,
+  "treeDepth": 12,
+  "shardPrefixLength": 2,
+  "shardKey": "suffix2",
+  "cairoTestWhaleLeaf": "0x7675e11ea06cef90551596a4871c407b7f3a01d151df798d62facb3a8b63b28",
+  "cairoTestRoot": "0x3a1aa19e3e250fecad4949eb7bf5d12d3cb0b676d3a1347255481533dbba8ae",
+  "tierCounts": {
+    "Whale": 39,
+    "Veteran": 352,
+    "Explorer": 982,
+    "Initiate": 2522
+  },
+  "scoreStats": {
+    "min": 23,
+    "p25": 83,
+    "median": 138,
+    "p75": 349,
+    "p90": 933,
+    "p99": 3452,
+    "max": 15101,
+    "mean": 387.17
+  },
+  "collections": [
+    {
+      "id": "sn-realms",
+      "name": "Realms (for Adventurers) L2",
+      "projectSlug": "realms",
+      "address": "0x07ae27a31bb6526e3de9cf02f081f6ce0615ac12a6d7b85ee58b8ad7947a2809",
+      "network": "starknet-mainnet",
+      "weight": 3,
+      "tierLabel": "flagship",
+      "status": "indexed",
+      "transferCount": 7115,
+      "uniqueWalletsSeen": 542,
+      "uniqueOwnersCurrent": 461
+    },
+    {
+      "id": "sn-golden-token",
+      "name": "Golden Token",
+      "projectSlug": "loot survivor",
+      "address": "0x04f5e296c805126637552cf3930e857f380e7c078e8f00696de4fc8545356b1d",
+      "network": "starknet-mainnet",
+      "weight": 2.5,
+      "tierLabel": "flagship",
+      "status": "indexed",
+      "transferCount": 328,
+      "uniqueWalletsSeen": 140,
+      "uniqueOwnersCurrent": 109
+    },
+    {
+      "id": "sn-beasts",
+      "name": "Beasts (Loot Survivor)",
+      "projectSlug": "loot survivor",
+      "address": "0x046da8955829adf2bda310099a0063451923f02e648cf25a1203aac6335cf0e4",
+      "network": "starknet-mainnet",
+      "weight": 2,
+      "tierLabel": "core",
+      "status": "indexed",
+      "transferCount": 191963,
+      "uniqueWalletsSeen": 1448,
+      "uniqueOwnersCurrent": 1038
+    },
+    {
+      "id": "sn-blobert",
+      "name": "Blobert",
+      "projectSlug": "bibliotheca",
+      "address": "0x00539f522b29ae9251dbf7443c7a950cf260372e69efab3710a11bf17a9599f1",
+      "network": "starknet-mainnet",
+      "weight": 1.5,
+      "tierLabel": "derivative",
+      "status": "indexed",
+      "transferCount": 10437,
+      "uniqueWalletsSeen": 2201,
+      "uniqueOwnersCurrent": 1344
+    }
+  ],
+  "qaAddresses": [
+    "0x01900af1fb8dc7c9c95130bdb5737bc62c285955d49f2c66afab96ed53298c93",
+    "0x0437ee5cf92b1d4e808a76c10bfb0718bcf2fb4099ce025e25bfe3417aa1e4a5",
+    "0x04c228637e50ce636fa8d6e57b5022818070aedd8349185316bf9b366fbdd013",
+    "0x0235f5b0bcc5db975a2e44cb22a020337b5f5cd4161da3224fd2d7957885d28c"
+  ]
+}

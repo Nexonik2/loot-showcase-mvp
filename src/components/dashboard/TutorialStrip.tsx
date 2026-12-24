@@ -10,7 +10,7 @@ import {
   type TutorialProgress,
   type TutorialStepId,
 } from '@/store/useShowcaseStore';
-import { useChainStore } from '@/store/useChainStore';
+import { isSponsoredPaymasterActive, useChainStore } from '@/store/useChainStore';
 import { findCleanInventoryCandidate } from '@/lib/forgeHeuristics';
 import { formatBadgeProjectName } from '@/lib/badgeVectors';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
@@ -51,10 +51,12 @@ export default function TutorialStrip({
 
   const chainMode = useChainStore((state) => state.mode);
   const isSessionDeployed = useChainStore((state) => state.isSessionDeployed);
+  const paymasterEnabled = useChainStore((state) => state.paymasterEnabled);
   const sepoliaTutorialDismissed = useChainStore((state) => state.sepoliaTutorialDismissed);
   const sepoliaTutorialProgress = useChainStore((state) => state.sepoliaTutorialProgress);
   const dismissSepoliaTutorial = useChainStore((state) => state.dismissSepoliaTutorial);
   const isSepoliaMode = chainMode === 'sepolia';
+  const sponsoredActive = isSponsoredPaymasterActive(paymasterEnabled);
 
   const effectiveDismissed = isSepoliaMode ? sepoliaTutorialDismissed : tutorialDismissed;
   const effectiveProgress = isSepoliaMode ? sepoliaTutorialProgress : tutorialProgress;
@@ -135,7 +137,9 @@ export default function TutorialStrip({
       description: isSepoliaMode
         ? isSessionDeployed
           ? 'Open Rewards to claim your onchain Daily Faucet & Day 1 Calendar gift.'
-          : 'Connect & deploy your Sepolia session wallet in the top bar, then claim your Daily Faucet in Rewards.'
+          : sponsoredActive
+            ? 'Connect your Sepolia wallet in the top bar, then claim in Rewards — your first onchain claim auto-deploys gaslessly via AVNU.'
+            : 'Connect & deploy your Sepolia session wallet in the top bar, then claim your Daily Faucet in Rewards.'
         : 'Open Rewards to claim your Daily Faucet & Day 1 Calendar gift.',
       rewardBadge: isSepoliaMode ? (
         sepoliaGuideChip

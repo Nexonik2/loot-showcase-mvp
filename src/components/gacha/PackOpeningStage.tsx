@@ -66,6 +66,7 @@ function getBeatTimestamps(
 interface PackOpeningStageProps {
   packType: PackType;
   batchCount: number;
+  quickBuy?: boolean;
   affiliation?: { shape?: BadgeShape; projectId?: string };
   openingMode?: GachaOpeningMode;
   delayCurve?: OpeningDelayCurve;
@@ -133,6 +134,7 @@ function GhostProjectCrestWatermark({
 export default function PackOpeningStage({
   packType,
   batchCount,
+  quickBuy = false,
   affiliation,
   openingMode = 'auto',
   delayCurve = 'increasing',
@@ -148,14 +150,15 @@ export default function PackOpeningStage({
   const resumeQuestToasts = useQuestStore((state) => state.resumeQuestToasts);
 
   const chainMode = useChainStore((state) => state.mode);
-  const chainTxStatus = useChainStore((state) => state.txStatus);
   const onchainOpenPacksBatch = useChainStore((state) => state.onchainOpenPacksBatch);
-  const onchainBuyPacks = useChainStore((state) => state.onchainBuyPacks);
+  const onchainQuickBuyAndOpen = useChainStore((state) => state.onchainQuickBuyAndOpen);
+  const setPackStageActive = useChainStore((state) => state.setPackStageActive);
 
   const [phase, setPhase] = useState<StagePhase>('tapping');
   const [tapCount, setTapCount] = useState<number>(0);
   const [isParticlesActive, setIsParticlesActive] = useState<boolean>(false);
   const [isAwaitingChainConfirm, setIsAwaitingChainConfirm] = useState<boolean>(false);
+  const [showSlowChainNotice, setShowSlowChainNotice] = useState<boolean>(false);
   const [recoilStrength, setRecoilStrength] = useState<'none' | 'micro' | 'light' | 'heavy'>('none');
   const [burstOrigin, setBurstOrigin] = useState<{ x: number; y: number } | null>(null);
   const [cardBurst, setCardBurst] = useState<CardBurstPayload | null>(null);
@@ -173,6 +176,14 @@ export default function PackOpeningStage({
   const isMountedRef = useRef<boolean>(true);
   const cycleKeyRef = useRef<number>(0);
   const beat2AtRef = useRef<number>(0);
+  const revealStartedAtRef = useRef<number>(0);
+  const quickBuyCycleRef = useRef<boolean>(quickBuy);
+  const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setPackStageActive(true);
+    return () => setPackStageActive(false);
+  }, [setPackStageActive]);
 
   useEffect(() => {
     cycleKeyRef.current = cycleKey;
@@ -213,7 +224,15 @@ export default function PackOpeningStage({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [phase, onClose]);
 
+  const clearSlowTimer = () => {
+    if (slowTimerRef.current !== null) {
+      clearTimeout(slowTimerRef.current);
+      slowTimerRef.current = null;
+    }
+  };
+
   const clearTappingTimers = () => {
+    clearSlowTimer();
     tappingTimersRef.current.forEach((timer) => clearTimeout(timer));
     tappingTimersRef.current = [];
   };
@@ -304,76 +323,112 @@ export default function PackOpeningStage({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (chainMode === 'sepolia') {
-      if (hasPulledRef.current) return;
-      hasPulledRef.current = true;
-      const myCycle = cycleKeyRef.current;
-      pauseQuestToasts();
-      setIsAwaitingChainConfirm(true);
+      const myCycle = cycleKey;
 
-      const at1 = prefersReducedMotion ? 0 : 160;
-      const at2 = prefersReducedMotion ? 0 : 420;
-      beat2AtRef.current = Date.now() + at2;
+      // Always (re-)schedule wind-up & slow-notice timers when still awaiting onchain confirmation
+      // so React 19 <StrictMode> double-mounts never leave Beat 1/2 timers cancelled.
+      if (!pulledBadgesRef.current) {
+        clearSlowTimer();
+        slowTimerRef.current = setTimeout(() => {
+          slowTimerRef.current = null;
+          if (isMountedRef.current && cycleKeyRef.current === myCycle) {
+            setShowSlowChainNotice(true);
+          }
+        }, 2500);
 
-      if (!prefersReducedMotion) {
-        const t1 = setTimeout(() => {
-          setTapCount(1);
-          forgeAudio.playPackTopRip();
-        }, at1);
+        if (!prefersReducedMotion && openingMode === 'auto') {
+          const at1 = 280;
+          const at2 = 680;
+          beat2AtRef.current = Date.now() + at2;
 
-        const t2 = setTimeout(() => {
-          setTapCount(2);
-          forgeAudio.playPackStrain(1, 'common');
-        }, at2);
-        tappingTimersRef.current = [t1, t2];
+          const t1 = setTimeout(() => {
+            setTapCount((prev) => (prev < 1 ? 1 : prev));
+            forgeAudio.playPackTopRip();
+          }, at1);
+
+          const t2 = setTimeout(() => {
+            const center = measurePackCenter();
+            if (center) setBurstOrigin(center);
+            setTapCount((prev) => (prev < 2 ? 2 : prev));
+            forgeAudio.playPackStrain(1, 'common');
+          }, at2);
+          tappingTimersRef.current.push(t1, t2);
+        }
       }
 
-      const cappedBatch = Math.min(20, Math.max(1, activeBatchCount));
-      void onchainOpenPacksBatch(packType, cappedBatch, affiliation)
-        .then((pulls) => {
-          if (!isMountedRef.current || cycleKeyRef.current !== myCycle) return;
-          if (!pulls || pulls.length === 0) {
+      if (!hasPulledRef.current) {
+        hasPulledRef.current = true;
+        pauseQuestToasts();
+        setIsAwaitingChainConfirm(true);
+        setShowSlowChainNotice(false);
+
+        const cappedBatch = Math.min(20, Math.max(1, activeBatchCount));
+        const openPromise = quickBuyCycleRef.current
+          ? onchainQuickBuyAndOpen(packType, cappedBatch, affiliation)
+          : onchainOpenPacksBatch(packType, cappedBatch, affiliation);
+
+        void openPromise
+          .then((pulls) => {
+            if (!isMountedRef.current || cycleKeyRef.current !== myCycle) return;
+            clearSlowTimer();
+            setShowSlowChainNotice(false);
+            if (!pulls || pulls.length === 0) {
+              setIsAwaitingChainConfirm(false);
+              resumeQuestToasts();
+              onClose();
+              return;
+            }
+
+            pulledBadgesRef.current = pulls;
+            setPulledBadges(pulls);
+            setIsAwaitingChainConfirm(false);
+
+            if (prefersReducedMotion) {
+              clearTappingTimers();
+              setPhase('resolved');
+              return;
+            }
+
+            const pullSummary = getBestPullSummary(pulls);
+            const runRarity: RevealRarityLevel =
+              gachaFxPreview === 'natural' ? pullSummary.level : gachaFxPreview;
+
+            if (openingMode === 'auto') {
+              // Do not cancel pending t1/t2 on a fast (<680ms) confirmation;
+              // wait until Beat 2 finishes + 360ms crack settle before Beat 3 ignition.
+              const minHoldRemaining = Math.max(120, beat2AtRef.current + 360 - Date.now());
+              const beat3DurationMs =
+                activeBatchCount > 1
+                  ? 380
+                  : runRarity === 'common'
+                    ? 420
+                    : runRarity === 'uncommon' || runRarity === 'rare'
+                      ? 520
+                      : 640;
+
+              const t3 = setTimeout(() => {
+                const center = measurePackCenter();
+                if (center) setBurstOrigin(center);
+                setTapCount(3);
+                forgeAudio.playPackStrain(2, runRarity);
+              }, minHoldRemaining);
+
+              const t4 = setTimeout(() => {
+                triggerInstantBreach(runRarity);
+              }, minHoldRemaining + beat3DurationMs);
+
+              tappingTimersRef.current.push(t3, t4);
+            }
+          })
+          .catch(() => {
+            if (!isMountedRef.current || cycleKeyRef.current !== myCycle) return;
+            clearTappingTimers();
+            setShowSlowChainNotice(false);
             setIsAwaitingChainConfirm(false);
             resumeQuestToasts();
             onClose();
-            return;
-          }
-
-          pulledBadgesRef.current = pulls;
-          setPulledBadges(pulls);
-          setIsAwaitingChainConfirm(false);
-
-          if (prefersReducedMotion) {
-            setPhase('resolved');
-            return;
-          }
-
-          const pullSummary = getBestPullSummary(pulls);
-          const runRarity: RevealRarityLevel =
-            gachaFxPreview === 'natural' ? pullSummary.level : gachaFxPreview;
-
-          if (openingMode === 'auto') {
-            const minHoldRemaining = Math.max(60, beat2AtRef.current + 280 - Date.now());
-            const t3 = setTimeout(() => {
-              const center = measurePackCenter();
-              if (center) setBurstOrigin(center);
-              setTapCount(3);
-              forgeAudio.playPackStrain(2, runRarity);
-            }, minHoldRemaining);
-
-            const t4 = setTimeout(() => {
-              triggerInstantBreach(runRarity);
-            }, minHoldRemaining + 360);
-
-            tappingTimersRef.current.push(t3, t4);
-          }
-        })
-        .catch(() => {
-          if (!isMountedRef.current || cycleKeyRef.current !== myCycle) return;
-          clearTappingTimers();
-          setIsAwaitingChainConfirm(false);
-          resumeQuestToasts();
-          onClose();
-        });
+          });
+      }
 
       return () => {
         clearTappingTimers();
@@ -483,7 +538,13 @@ export default function PackOpeningStage({
   };
 
   const handleRevealOverlapStart = () => {
-    setPhase((prev) => (prev === 'bursting' ? 'revealing' : prev));
+    setPhase((prev) => {
+      if (prev === 'bursting') {
+        revealStartedAtRef.current = Date.now();
+        return 'revealing';
+      }
+      return prev;
+    });
   };
 
   const handleParticlesComplete = () => {
@@ -526,11 +587,14 @@ export default function PackOpeningStage({
     setPhase('resolved');
   };
 
-  const startNewCycle = (nextCount: number) => {
+  const startNewCycle = (nextCount: number, withQuickBuy = false) => {
     clearAllTimers();
     hasPulledRef.current = false;
     pulledBadgesRef.current = null;
+    quickBuyCycleRef.current = withQuickBuy;
+    cycleKeyRef.current = cycleKey + 1;
     setIsParticlesActive(false);
+    setShowSlowChainNotice(false);
     setRecoilStrength('none');
     setBurstOrigin(null);
     setCardBurst(null);
@@ -544,44 +608,42 @@ export default function PackOpeningStage({
   const handleOpenAnotherOwned = () => {
     const nextCount = Math.min(activeBatchCount, ownedPacksRemaining);
     if (nextCount <= 0) return;
-    startNewCycle(nextCount);
+    startNewCycle(nextCount, false);
   };
 
-  const handleQuickBuyAndOpenAnother = async () => {
+  const handleQuickBuyAndOpenAnother = () => {
+    if (!canAffordSingle) return;
     if (chainMode === 'sepolia') {
-      const bought = await onchainBuyPacks(packType, 1);
-      if (bought) {
-        startNewCycle(1);
-      }
+      // Launch immediately using single atomic [buy_packs, open_packs_batch] multicall
+      startNewCycle(1, true);
       return;
     }
     const bought = buyPacks(packType, 1);
     if (bought) {
-      startNewCycle(1);
+      startNewCycle(1, false);
     }
   };
 
   const isStepTapping = phase === 'tapping' && openingMode === 'step';
-  const isChainPending =
-    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
-  const tapStatusText = isAwaitingChainConfirm
-    ? 'Sealing roll on Starknet...'
-    : !isStepTapping
-      ? isBatch
-        ? `Unsealing ${activeBatchCount} packs...`
-        : 'Unsealing pack...'
-      : tapCount === 0
-        ? 'Tap pack to unseal (0/3)'
-        : tapCount === 1
-          ? 'Cracking seal...'
-          : tapCount === 2
-            ? 'Tap to ignite rarity (1/3)'
-            : tapCount === 3
-              ? 'Tap to burst open! (2/3)'
-              : isBatch
-                ? `Unsealing ${activeBatchCount} packs...`
-                : 'Unsealing pack...';
+  const tapStatusText =
+    isAwaitingChainConfirm && showSlowChainNotice
+      ? 'Sealing roll on Starknet...'
+      : !isStepTapping
+        ? isBatch
+          ? `Unsealing ${activeBatchCount} packs...`
+          : 'Unsealing pack...'
+        : tapCount === 0
+          ? 'Tap pack to unseal (0/3)'
+          : tapCount === 1
+            ? 'Cracking seal...'
+            : tapCount === 2
+              ? 'Tap to ignite rarity (1/3)'
+              : tapCount === 3
+                ? 'Tap to burst open! (2/3)'
+                : isBatch
+                  ? `Unsealing ${activeBatchCount} packs...`
+                  : 'Unsealing pack...';
 
   const showLetterbox = phase === 'tapping' || phase === 'bursting';
   const isBeat2Struggle = phase === 'tapping' && tapCount === 2;
@@ -637,16 +699,15 @@ export default function PackOpeningStage({
           {ownedPacksRemaining === 0 && canAffordSingle && (
             <Button
               type="button"
-              disabled={isChainPending}
-              onClick={() => void handleQuickBuyAndOpenAnother()}
+              onClick={handleQuickBuyAndOpenAnother}
               size="sm"
               className={`h-9 px-4 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95 ${theme.btn}`}
             >
               <ShoppingBag size={13} />
               <span className="inline-flex items-center gap-1">
-                {isChainPending ? 'Submitting...' : `Buy & Open 1x (-${packCost}`}{' '}
-                {!isChainPending && <InkDrop className="text-white fill-white/30" />}
-                {!isChainPending && ')'}
+                {`Buy & Open 1x (-${packCost}`}{' '}
+                <InkDrop className="text-white fill-white/30" />
+                {')'}
               </span>
             </Button>
           )}
@@ -679,12 +740,16 @@ export default function PackOpeningStage({
       onClick={
         isStepTapping
           ? handleAdvancePackTap
-          : phase !== 'resolved'
-            ? handleSkip
+          : phase === 'revealing'
+            ? () => {
+                if (Date.now() - revealStartedAtRef.current >= 350) {
+                  handleSkip();
+                }
+              }
             : undefined
       }
       className={`ui-keep-dark fixed inset-0 z-[55] flex flex-col items-center justify-center bg-[#050507]/92 backdrop-blur-md p-3 sm:p-6 overflow-hidden ${
-        phase !== 'resolved' ? 'cursor-pointer' : ''
+        isStepTapping || phase === 'revealing' ? 'cursor-pointer' : ''
       }`}
     >
       {/* Ambient Radial Spotlight (Smooth GPU opacity crossfade locked to 50% 47%) */}
@@ -770,6 +835,18 @@ export default function PackOpeningStage({
         </div>
       )}
 
+      {/* Beat 2 Chain-Tension White Sparks While Straining Along Seam */}
+      {phase === 'tapping' && tapCount === 2 && isAwaitingChainConfirm && !shouldReduceMotion && (
+        <UnsealParticleCanvas
+          key={`strain-${cycleKey}`}
+          packType={packType}
+          rarityLevel="common"
+          mode="chargeSparks"
+          originX={burstOrigin?.x}
+          originY={burstOrigin?.y}
+        />
+      )}
+
       {/* Beat 3 Containment Pressure Sparks Leaking Along Seam */}
       {phase === 'tapping' && tapCount === 3 && !shouldReduceMotion && (
         <UnsealParticleCanvas
@@ -829,6 +906,7 @@ export default function PackOpeningStage({
               rarityLevel={effectiveRarity}
               batchCount={activeBatchCount}
               isInteractive={isStepTapping || isAwaitingChainConfirm}
+              isChargingTension={isAwaitingChainConfirm && tapCount === 2}
               disabled={true}
             />
           </div>
@@ -840,13 +918,13 @@ export default function PackOpeningStage({
             <div className="text-xs sm:text-sm text-ivory font-medium tracking-normal">
               <span>{tapStatusText}</span>
             </div>
-            <span className="text-[11px] font-sans text-neutral-400 tracking-normal">
-              {isAwaitingChainConfirm
-                ? 'Awaiting Starknet L2 confirmation'
-                : isStepTapping
-                  ? 'Use Skip to reveal immediately'
-                  : 'Tap anywhere to skip'}
-            </span>
+            {(showSlowChainNotice || isStepTapping || !isAwaitingChainConfirm) && (
+              <span className="text-[11px] font-sans text-neutral-400 tracking-normal">
+                {isAwaitingChainConfirm
+                  ? 'Waiting for Starknet L2 confirmation'
+                  : 'Use Skip to reveal immediately'}
+              </span>
+            )}
           </div>
         </div>
       )}

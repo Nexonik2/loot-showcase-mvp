@@ -39,6 +39,7 @@ pub struct PlayerState {
     pub shiny: bool,
     pub aligned: bool,
     pub showcase_minted: bool,
+    pub starknet_aligned: bool,
 }
 
 #[derive(Copy, Drop, Serde, PartialEq, Debug)]
@@ -81,6 +82,7 @@ pub fn default_player_state() -> PlayerState {
         shiny: false,
         aligned: false,
         showcase_minted: false,
+        starknet_aligned: false,
     }
 }
 
@@ -106,6 +108,26 @@ pub fn effective_holder_bps(state: PlayerState) -> u16 {
         DEFAULT_HOLDER_MULT_BPS
     } else {
         state.holder_mult_bps
+    }
+}
+
+/// Combines EVM + Starknet holder multipliers commutatively, capped at 2.50x (25000 bps).
+pub fn combine_holder_mult_bps(current_bps: u16, incoming_bps: u16) -> u16 {
+    let base: u32 = if current_bps < DEFAULT_HOLDER_MULT_BPS {
+        DEFAULT_HOLDER_MULT_BPS.into()
+    } else {
+        current_bps.into()
+    };
+    let bonus: u32 = if incoming_bps > DEFAULT_HOLDER_MULT_BPS {
+        (incoming_bps - DEFAULT_HOLDER_MULT_BPS).into()
+    } else {
+        0
+    };
+    let sum = base + bonus;
+    if sum > 25000 {
+        25000
+    } else {
+        sum.try_into().unwrap()
     }
 }
 
@@ -231,6 +253,10 @@ pub impl PlayerStateStorePacking of StorePacking<PlayerState, felt252> {
         if value.showcase_minted {
             high += hshift;
         }
+        hshift *= 2;
+        if value.starknet_aligned {
+            high += hshift;
+        }
 
         u256 { low, high }.try_into().unwrap()
     }
@@ -252,7 +278,8 @@ pub impl PlayerStateStorePacking of StorePacking<PlayerState, felt252> {
         let (hi1, mask_r) = DivRem::div_rem(u.high, d40);
         let (hi2, shiny_r) = DivRem::div_rem(hi1, d2);
         let (hi3, aligned_r) = DivRem::div_rem(hi2, d2);
-        let (_, minted_r) = DivRem::div_rem(hi3, d2);
+        let (hi4, minted_r) = DivRem::div_rem(hi3, d2);
+        let (_, starknet_aligned_r) = DivRem::div_rem(hi4, d2);
 
         PlayerState {
             ink_balance: ink_r.try_into().unwrap(),
@@ -264,6 +291,7 @@ pub impl PlayerStateStorePacking of StorePacking<PlayerState, felt252> {
             shiny: shiny_r == 1,
             aligned: aligned_r == 1,
             showcase_minted: minted_r == 1,
+            starknet_aligned: starknet_aligned_r == 1,
         }
     }
 }

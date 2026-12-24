@@ -1,64 +1,179 @@
 {
-  "root": "0x25ab9fcd88fb9eeb4c66179969dbcdb59ac924a744278d86f5a8d7c0fb85c9d",
+  "version": 2,
+  "lane": "evm",
+  "root": "0x4f1c2dff8e6bdc5706d67db056f1e698ece336b1d6ec7c0e4dee6c66317d5e9",
+  "generatedAt": "2026-12-21T15:53:28.643Z",
+  "totalWallets": 46047,
+  "treeDepth": 16,
+  "shardPrefixLength": 2,
+  "shardKey": "prefix2",
   "cairoTestWhaleLeaf": "0x7675e11ea06cef90551596a4871c407b7f3a01d151df798d62facb3a8b63b28",
   "cairoTestRoot": "0x3a1aa19e3e250fecad4949eb7bf5d12d3cb0b676d3a1347255481533dbba8ae",
-  "generatedAt": "2026-12-17T22:50:29.889Z",
-  "entries": {
-    "0x4378b19baef554f4042972e5b9db042def17c424": {
-      "label": "Veteran (2.0x)",
-      "evmAddress": "0x4378b19baef554f4042972e5b9db042def17c424",
-      "multBps": 20000,
-      "starterInk": 400,
-      "starterExp": 1,
-      "starterAdv": 1,
-      "starterDeg": 0,
-      "leaf": "0x3bc063a5eaa9276eab613ea1675f4b7d82813c03f92332c007d83722237878f",
-      "proof": [
-        "0x596c2b8f2b9c4fd6e86629103297d6cf2f9761a28023717c2f3704e5e5fd670",
-        "0x5ac9bba1dfea33f0cda96f2617addad7cd17ab3326d9f057eefcf217eee052c"
-      ]
+  "tierCounts": {
+    "Whale": 463,
+    "Veteran": 4146,
+    "Explorer": 11520,
+    "Initiate": 29918
+  },
+  "scoreStats": {
+    "min": 15,
+    "p25": 55,
+    "median": 69,
+    "p75": 130,
+    "p90": 263,
+    "p99": 1277,
+    "max": 8978,
+    "mean": 144.09
+  },
+  "collections": [
+    {
+      "id": "og-loot",
+      "name": "Loot (for Adventurers)",
+      "projectSlug": "loot",
+      "address": "0xFF9C1b15B16263C61d017ee9F65C50e4AE0113D7",
+      "network": "eth-mainnet",
+      "weight": 3,
+      "tierLabel": "flagship",
+      "status": "cached",
+      "transferCount": 41367,
+      "uniqueWalletsSeen": 8379,
+      "uniqueOwnersCurrent": 2329
     },
-    "0xd9e745c5dc302d6429c36efa0cfffa61b7c246d3": {
-      "label": "Initiate (1.2x)",
-      "evmAddress": "0xd9e745c5dc302d6429c36efa0cfffa61b7c246d3",
-      "multBps": 12000,
-      "starterInk": 150,
-      "starterExp": 1,
-      "starterAdv": 0,
-      "starterDeg": 0,
-      "leaf": "0x596c2b8f2b9c4fd6e86629103297d6cf2f9761a28023717c2f3704e5e5fd670",
-      "proof": [
-        "0x3bc063a5eaa9276eab613ea1675f4b7d82813c03f92332c007d83722237878f",
-        "0x5ac9bba1dfea33f0cda96f2617addad7cd17ab3326d9f057eefcf217eee052c"
-      ]
+    {
+      "id": "genesis-adventurer",
+      "name": "Genesis Adventurer",
+      "projectSlug": "genesis project",
+      "address": "0x8dB687aCEb92c66f013e1D614137238Cc698fEdb",
+      "network": "eth-mainnet",
+      "weight": 2.5,
+      "tierLabel": "flagship",
+      "status": "cached",
+      "transferCount": 1495,
+      "uniqueWalletsSeen": 463,
+      "uniqueOwnersCurrent": 232
     },
-    "0xb30a59a7340c178ae5b0674505d43da38a9807bd": {
-      "label": "Explorer (1.5x)",
-      "evmAddress": "0xb30a59a7340c178ae5b0674505d43da38a9807bd",
-      "multBps": 15000,
-      "starterInk": 250,
-      "starterExp": 1,
-      "starterAdv": 0,
-      "starterDeg": 0,
-      "leaf": "0x5e97bd2cb7986cc3ccb25c11f686bd0259d2f16b9c9113d2d4f572137ff2ad9",
-      "proof": [
-        "0x7675e11ea06cef90551596a4871c407b7f3a01d151df798d62facb3a8b63b28",
-        "0x153aeb99a508ff66441e4e9d27db2afc2083f5b194f063351bde4058fa68c92"
-      ]
+    {
+      "id": "realms",
+      "name": "Realms (for Adventurers)",
+      "projectSlug": "realms",
+      "address": "0x7AFe30cB3E53dba6801aa0EA647A0EcEA7cBe18d",
+      "network": "eth-mainnet",
+      "weight": 2,
+      "tierLabel": "core",
+      "status": "indexed",
+      "transferCount": 55476,
+      "uniqueWalletsSeen": 4814,
+      "uniqueOwnersCurrent": 1158
     },
-    "0xfcad0b19bb29d4674531d6f115237e16afce377c": {
-      "label": "Whale (2.5x)",
-      "evmAddress": "0xfcad0b19bb29d4674531d6f115237e16afce377c",
-      "multBps": 25000,
-      "starterInk": 600,
-      "starterExp": 1,
-      "starterAdv": 1,
-      "starterDeg": 1,
-      "leaf": "0x7675e11ea06cef90551596a4871c407b7f3a01d151df798d62facb3a8b63b28",
-      "proof": [
-        "0x5e97bd2cb7986cc3ccb25c11f686bd0259d2f16b9c9113d2d4f572137ff2ad9",
-        "0x153aeb99a508ff66441e4e9d27db2afc2083f5b194f063351bde4058fa68c92"
-      ]
+    {
+      "id": "treasure-l1",
+      "name": "Treasure (for Loot)",
+      "projectSlug": "treasure",
+      "address": "0xf3DFbE887D81C442557f7a59e3a0aEcf5e39F6aa",
+      "network": "eth-mainnet",
+      "weight": 2,
+      "tierLabel": "core",
+      "status": "cached",
+      "transferCount": 27280,
+      "uniqueWalletsSeen": 4270,
+      "uniqueOwnersCurrent": 780
+    },
+    {
+      "id": "crypts-and-caverns",
+      "name": "Crypts and Caverns",
+      "projectSlug": "the crypt",
+      "address": "0x86f7692569914B5060Ef39aAb99e62eC96A6Ed45",
+      "network": "eth-mainnet",
+      "weight": 1.5,
+      "tierLabel": "core",
+      "status": "cached",
+      "transferCount": 25991,
+      "uniqueWalletsSeen": 3005,
+      "uniqueOwnersCurrent": 1096
+    },
+    {
+      "id": "dope-wars",
+      "name": "Dope Wars (DOPE)",
+      "projectSlug": "dope wars",
+      "address": "0x8707276DF042E89669d69A177d3DA7dC78bd8723",
+      "network": "eth-mainnet",
+      "weight": 1.5,
+      "tierLabel": "core",
+      "status": "cached",
+      "transferCount": 25738,
+      "uniqueWalletsSeen": 5176,
+      "uniqueOwnersCurrent": 1755
+    },
+    {
+      "id": "loot-characters",
+      "name": "Loot Characters",
+      "projectSlug": "loot characters",
+      "address": "0x7403AC30DE7309a0bF019cdA8EeC034a5507cbB3",
+      "network": "eth-mainnet",
+      "weight": 1.25,
+      "tierLabel": "derivative",
+      "status": "cached",
+      "transferCount": 12754,
+      "uniqueWalletsSeen": 3593,
+      "uniqueOwnersCurrent": 2455
+    },
+    {
+      "id": "painted-banners",
+      "name": "The Painted Banners (for Adventurers)",
+      "projectSlug": "banners",
+      "address": "0x527a4206ac04C2017295cf32f1fC2F9e034a7C40",
+      "network": "eth-mainnet",
+      "weight": 1.25,
+      "tierLabel": "derivative",
+      "status": "cached",
+      "transferCount": 2116,
+      "uniqueWalletsSeen": 388,
+      "uniqueOwnersCurrent": 351
+    },
+    {
+      "id": "mloot",
+      "name": "More Loot (mLoot)",
+      "projectSlug": "mloot",
+      "address": "0x1dfe7Ca09e99d10835Bf73044a23B73Fc20623DF",
+      "network": "eth-mainnet",
+      "weight": 1,
+      "tierLabel": "derivative",
+      "status": "cached",
+      "transferCount": 159045,
+      "uniqueWalletsSeen": 28638,
+      "uniqueOwnersCurrent": 24976
+    },
+    {
+      "id": "legions-genesis",
+      "name": "Bridgeworld Legions Genesis",
+      "projectSlug": "treasure",
+      "address": "0xfE8c1ac365bA6780AEc5a985D989b327C27670A1",
+      "network": "arb-mainnet",
+      "weight": 1.5,
+      "tierLabel": "core",
+      "status": "skipped_network_disabled",
+      "transferCount": 0,
+      "uniqueWalletsSeen": 0,
+      "uniqueOwnersCurrent": 0
+    },
+    {
+      "id": "smol-brains",
+      "name": "Smol Brains",
+      "projectSlug": "treasure",
+      "address": "0x6325439389E0797Ab35752B4F43a14C004f22A9c",
+      "network": "arb-mainnet",
+      "weight": 1.25,
+      "tierLabel": "derivative",
+      "status": "skipped_network_disabled",
+      "transferCount": 0,
+      "uniqueWalletsSeen": 0,
+      "uniqueOwnersCurrent": 0
     }
-  }
+  ],
+  "qaAddresses": [
+    "0xfcad0b19bb29d4674531d6f115237e16afce377c",
+    "0x4378b19baef554f4042972e5b9db042def17c424",
+    "0xb30a59a7340c178ae5b0674505d43da38a9807bd",
+    "0xd9e745c5dc302d6429c36efa0cfffa61b7c246d3"
+  ]
 }

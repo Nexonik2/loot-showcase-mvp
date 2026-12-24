@@ -1,6 +1,8 @@
 use core::poseidon::poseidon_hash_span;
 use loot_showcase::alignment::{
-    compute_alignment_msg_hash, compute_eligibility_leaf, verify_poseidon_merkle_proof,
+    ISRC6, compute_alignment_msg_hash, compute_eligibility_leaf,
+    compute_starknet_alignment_msg_hash, compute_starknet_eligibility_leaf,
+    verify_poseidon_merkle_proof,
 };
 use loot_showcase::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id};
 use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
@@ -8,8 +10,9 @@ use loot_showcase::synergy::{calculate_claimable_yield, set_showcase_slot};
 use loot_showcase::types::{
     NONE_BIAS, NUM_BADGE_IDS, PACK_DEGEN, PACK_EXPLORER, PackStash, PackStashStorePacking,
     PlayerState, PlayerStateStorePacking, SEASON_DURATION_SECS, SECONDS_PER_DAY,
-    ShowcaseGridStorePacking, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE, decode_badge_id,
-    empty_showcase_grid, encode_badge_id, is_wildcard_id,
+    ShowcaseGridStorePacking, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE,
+    combine_holder_mult_bps, decode_badge_id, empty_showcase_grid, encode_badge_id,
+    is_wildcard_id,
 };
 use snforge_std::{
     CheatSpan, ContractClassTrait, DeclareResultTrait, cheat_block_timestamp, cheat_caller_address,
@@ -37,28 +40,82 @@ fn test_evm_addr() -> EthAddress {
     val.try_into().unwrap()
 }
 
-fn test_merkle_root() -> felt252 {
-    // 2-leaf Merkle tree: leaf0 = aligned whale (2.5x, 600 INK, 1/1/1 packs), leaf1 = dummy sibling
-    let leaf0 = compute_eligibility_leaf(test_evm_addr(), 25000, 600, 1, 1, 1);
-    let sibling: felt252 = 0x999999;
-    let l_u256: u256 = leaf0.into();
-    let s_u256: u256 = sibling.into();
-    if l_u256 <= s_u256 {
-        poseidon_hash_span(array![leaf0, sibling].span())
-    } else {
-        poseidon_hash_span(array![sibling, leaf0].span())
+#[starknet::interface]
+trait IMockSrc6Admin<TContractState> {
+    fn set_expected(ref self: TContractState, expected_hash: felt252, expected_sig0: felt252);
+}
+
+#[starknet::contract]
+mod MockSrc6Account {
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+    use super::{IMockSrc6Admin, ISRC6};
+
+    #[storage]
+    struct Storage {
+        expected_hash: felt252,
+        expected_sig0: felt252,
+    }
+
+    #[abi(embed_v0)]
+    impl MockSrc6AdminImpl of IMockSrc6Admin<ContractState> {
+        fn set_expected(ref self: ContractState, expected_hash: felt252, expected_sig0: felt252) {
+            self.expected_hash.write(expected_hash);
+            self.expected_sig0.write(expected_sig0);
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl MockSrc6Impl of ISRC6<ContractState> {
+        fn is_valid_signature(
+            self: @ContractState, hash: felt252, signature: Array<felt252>,
+        ) -> felt252 {
+            if signature.len() > 0
+                && hash == self.expected_hash.read()
+                && *signature.at(0) == self.expected_sig0.read() {
+                starknet::VALIDATED
+            } else {
+                0
+            }
+        }
     }
 }
 
-fn deploy_showcase(root: felt252) -> ILootShowcaseDispatcher {
+fn sorted_pair_root(leaf: felt252, sibling: felt252) -> felt252 {
+    let l_u256: u256 = leaf.into();
+    let s_u256: u256 = sibling.into();
+    if l_u256 <= s_u256 {
+        poseidon_hash_span(array![leaf, sibling].span())
+    } else {
+        poseidon_hash_span(array![sibling, leaf].span())
+    }
+}
+
+fn test_merkle_root() -> felt252 {
+    // 2-leaf Merkle tree: leaf0 = aligned whale (2.5x, 600 INK, 1/1/1 packs), leaf1 = dummy sibling
+    let leaf0 = compute_eligibility_leaf(test_evm_addr(), 25000, 600, 1, 1, 1);
+    sorted_pair_root(leaf0, 0x999999)
+}
+
+fn deploy_showcase_with_roots(evm_root: felt252, sn_root: felt252) -> ILootShowcaseDispatcher {
     let contract = declare("LootShowcase").unwrap().contract_class();
     let mut calldata: Array<felt252> = array![];
     calldata.append(owner_addr().into());
     calldata.append(SEASON_START.into());
-    calldata.append(root);
+    calldata.append(evm_root);
+    calldata.append(sn_root);
     let (contract_address, _) = contract.deploy(@calldata).unwrap();
     cheat_block_timestamp(contract_address, SEASON_START + 100, CheatSpan::Indefinite);
     ILootShowcaseDispatcher { contract_address }
+}
+
+fn deploy_showcase(root: felt252) -> ILootShowcaseDispatcher {
+    deploy_showcase_with_roots(root, 0)
+}
+
+fn deploy_mock_src6() -> (ContractAddress, IMockSrc6AdminDispatcher) {
+    let contract = declare("MockSrc6Account").unwrap().contract_class();
+    let (contract_address, _) = contract.deploy(@array![]).unwrap();
+    (contract_address, IMockSrc6AdminDispatcher { contract_address })
 }
 
 fn align_test_whale(dispatcher: ILootShowcaseDispatcher) {
@@ -94,6 +151,7 @@ fn test_bit_packing_and_badge_ids_roundtrip() {
         shiny: true,
         aligned: true,
         showcase_minted: true,
+        starknet_aligned: true,
     };
     let packed_state = PlayerStateStorePacking::pack(state);
     let unpacked_state = PlayerStateStorePacking::unpack(packed_state);
@@ -794,4 +852,127 @@ fn bench_inscribe_slot() {
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.inscribe_slot(1, reg);
     assert!(dispatcher.get_showcase_yield(player_a()) >= 2, "Expected yield");
+}
+
+#[test]
+fn test_snip12_starknet_alignment_hash_parity() {
+    let wallet: ContractAddress = 0x3333.try_into().unwrap();
+    let player: ContractAddress = 0x1111.try_into().unwrap();
+    let contract: ContractAddress = 0x2222.try_into().unwrap();
+    let got = compute_starknet_alignment_msg_hash(wallet, player, contract, 'SN_SEPOLIA');
+    let expected: felt252 = 0x1cea3753ab6045713f28b16c08c8ddbc3037b4f6e55c0f33cfd2d28529edee9;
+    assert!(got == expected, "SNIP-12 Rev 1 hash mismatch vs starknet.js");
+
+    // Commutative capped combiner checks
+    assert!(combine_holder_mult_bps(10000, 15000) == 15000, "1.0 + 1.5 failed");
+    assert!(combine_holder_mult_bps(15000, 15000) == 20000, "1.5 + 1.5 failed");
+    assert!(combine_holder_mult_bps(18000, 15000) == 23000, "1.8 + 1.5 failed");
+    assert!(combine_holder_mult_bps(15000, 18000) == 23000, "1.5 + 1.8 failed");
+    assert!(combine_holder_mult_bps(25000, 20000) == 25000, "2.5 + 2.0 cap failed");
+}
+
+#[test]
+#[should_panic(expected: ('Starknet wallet already claimed',))]
+fn test_starknet_self_alignment_and_replay_rejection() {
+    let leaf_a = compute_starknet_eligibility_leaf(player_a(), 15000, 250, 1, 0, 0);
+    let sn_root = sorted_pair_root(leaf_a, 0x888888);
+    let dispatcher = deploy_showcase_with_roots(0, sn_root);
+
+    // Self-alignment requires empty signature when starknet_wallet == caller
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.align_starknet_wallet(
+        player_a(), array![].span(), 15000, 250, 1, 0, 0, array![0x888888].span(),
+    );
+    assert!(dispatcher.is_starknet_aligned(player_a()), "Expected Starknet wallet claimed");
+    let snap = dispatcher.get_player_snapshot(player_a());
+    assert!(snap.state.starknet_aligned, "Expected starknet_aligned flag");
+    assert!(snap.state.holder_mult_bps == 15000, "Expected 1.5x");
+    assert!(snap.state.ink_balance == 250, "Expected 250 INK");
+
+    // Player B attempts replay of player_a's Starknet address
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+    dispatcher.align_starknet_wallet(
+        player_a(), array![].span(), 15000, 250, 1, 0, 0, array![0x888888].span(),
+    );
+}
+
+#[test]
+fn test_dual_lane_evm_plus_starknet_capped_commutative() {
+    // Case 1: EVM (2.5x, 600, 1/1/1) FIRST, then linked Starknet (2.0x, 400, 1/1/0) -> capped 2.5x, 1000 INK, 2/2/1 packs
+    let (mock_sn, mock_admin) = deploy_mock_src6();
+    let sn_leaf = compute_starknet_eligibility_leaf(mock_sn, 20000, 400, 1, 1, 0);
+    let sn_root = sorted_pair_root(sn_leaf, 0x777777);
+    let dispatcher = deploy_showcase_with_roots(test_merkle_root(), sn_root);
+
+    align_test_whale(dispatcher);
+
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let expected_hash = compute_starknet_alignment_msg_hash(
+        mock_sn, player_a(), dispatcher.contract_address, chain_id,
+    );
+    mock_admin.set_expected(expected_hash, 0xabc123);
+
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.align_starknet_wallet(
+        mock_sn, array![0xabc123].span(), 20000, 400, 1, 1, 0, array![0x777777].span(),
+    );
+    let snap1 = dispatcher.get_player_snapshot(player_a());
+    assert!(snap1.state.aligned && snap1.state.starknet_aligned, "Expected both lanes aligned");
+    assert!(snap1.state.holder_mult_bps == 25000, "Expected 2.5x cap");
+    assert!(snap1.state.ink_balance == 1000, "Expected 600+400 INK");
+    assert!(
+        snap1.pack_stash.explorer_packs == 2
+            && snap1.pack_stash.adventurer_packs == 2
+            && snap1.pack_stash.degen_packs == 1,
+        "Expected combined starter packs",
+    );
+
+    // Case 2: Starknet (1.5x, 250) FIRST, then EVM (2.5x, 600) -> still capped 2.5x
+    let (mock_sn2, mock_admin2) = deploy_mock_src6();
+    let sn_leaf2 = compute_starknet_eligibility_leaf(mock_sn2, 15000, 250, 1, 0, 0);
+    let sn_root2 = sorted_pair_root(sn_leaf2, 0x666666);
+    let dispatcher2 = deploy_showcase_with_roots(test_merkle_root(), sn_root2);
+
+    let hash2 = compute_starknet_alignment_msg_hash(
+        mock_sn2, player_a(), dispatcher2.contract_address, chain_id,
+    );
+    mock_admin2.set_expected(hash2, 0xdef456);
+
+    cheat_caller_address(dispatcher2.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher2.align_starknet_wallet(
+        mock_sn2, array![0xdef456].span(), 15000, 250, 1, 0, 0, array![0x666666].span(),
+    );
+    align_test_whale(dispatcher2);
+    let snap2 = dispatcher2.get_player_snapshot(player_a());
+    assert!(snap2.state.aligned && snap2.state.starknet_aligned, "Expected both lanes aligned");
+    assert!(snap2.state.holder_mult_bps == 25000, "Expected 2.5x cap regardless of order");
+    assert!(snap2.state.ink_balance == 850, "Expected 250+600 INK");
+
+    // Case 3: Owner can rotate Starknet root
+    cheat_caller_address(dispatcher2.contract_address, owner_addr(), CheatSpan::TargetCalls(1));
+    dispatcher2.set_starknet_eligibility_merkle_root(0x555555);
+    assert!(dispatcher2.get_starknet_merkle_root() == 0x555555, "Root update failed");
+}
+
+#[test]
+#[should_panic(expected: ('Invalid Starknet signature',))]
+fn test_starknet_alignment_rejects_bad_src6_signature() {
+    let (mock_sn, mock_admin) = deploy_mock_src6();
+    let sn_leaf = compute_starknet_eligibility_leaf(mock_sn, 15000, 250, 1, 0, 0);
+    let sn_root = sorted_pair_root(sn_leaf, 0x777777);
+    let dispatcher = deploy_showcase_with_roots(0, sn_root);
+    mock_admin.set_expected(0x1234, 0x9999);
+
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.align_starknet_wallet(
+        mock_sn, array![0xbad].span(), 15000, 250, 1, 0, 0, array![0x777777].span(),
+    );
+}
+
+#[test]
+#[should_panic(expected: ('Only owner',))]
+fn test_set_starknet_root_rejects_non_owner() {
+    let dispatcher = deploy_showcase_with_roots(0, 0);
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    dispatcher.set_starknet_eligibility_merkle_root(0x123);
 }

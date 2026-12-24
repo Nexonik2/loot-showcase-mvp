@@ -134,31 +134,74 @@ export default function Forge({
     const batchTrios = findBatchBadgeIds(slottedBadges, badges, batchCount);
     if (!batchTrios || batchTrios.length !== batchCount) return;
 
+    const isPureDeterministic =
+      validation.valid &&
+      validation.possibleProjects?.length === 1 &&
+      validation.possibleShapes?.length === 1;
+
     setIsForging(true);
     setMintedResults([]);
     setInkSavedAmount(0);
     pauseQuestToasts();
-
-    setStrikeStep(1);
-    forgeAudio.playStrike1();
-
-    setTimeout(() => {
-      setStrikeStep(2);
-      forgeAudio.playStrike2();
-    }, 200);
-
-    setTimeout(() => {
-      setStrikeStep(3);
-      forgeAudio.playStrike3();
-    }, 420);
 
     if (chainMode === 'sepolia') {
       const badgeTrios = batchTrios
         .map((ids) => ids.map((id) => badges[id]).filter((b): b is Badge => Boolean(b)))
         .filter((trio) => trio.length === 3);
 
+      if (isPureDeterministic) {
+        const now = Date.now();
+        const deterministicOutputs: Badge[] = badgeTrios.map((trio, idx) => ({
+          id: `opt-forge-${now}-${idx}-${trio[0].id}`,
+          tier: validation.targetTier!,
+          projectId: validation.possibleProjects![0],
+          shape: validation.possibleShapes![0],
+        }));
+
+        // Pure Merge is 100% deterministic: queue in background & play crisp 650ms anvil cadence
+        setStrikeStep(1);
+        forgeAudio.playStrike1();
+        setTimeout(() => {
+          setStrikeStep(2);
+          forgeAudio.playStrike2();
+        }, 200);
+        setTimeout(() => {
+          setStrikeStep(3);
+          forgeAudio.playStrike3();
+        }, 420);
+
+        const forgePromise = onchainForgeBatch(badgeTrios, { deterministicOutputs });
+        void forgePromise.catch(() => {
+          // Rollback and error toast handled by txQueue.onBatchError
+        });
+
+        setTimeout(() => {
+          forgeAudio.playQuenchSteam();
+          setMintedResults(deterministicOutputs);
+          setInkSavedAmount(0);
+          onClearSlots();
+          setBatchCount(1);
+          setStrikeStep(0);
+          setIsForging(false);
+          resumeQuestToasts();
+        }, 650);
+        return;
+      }
+
+      // Mixed-outcome Forge: stretch 3 anvil strikes to bridge cleanly into ~1.3–1.8s PRE_CONFIRMED
+      setStrikeStep(1);
+      forgeAudio.playStrike1();
+      const s2 = setTimeout(() => {
+        setStrikeStep(2);
+        forgeAudio.playStrike2();
+      }, 380);
+      const s3 = setTimeout(() => {
+        setStrikeStep(3);
+        forgeAudio.playStrike3();
+      }, 780);
+
       const minAnimPromise = new Promise<void>((resolve) => {
-        setTimeout(resolve, 650);
+        setTimeout(resolve, 1050);
       });
 
       void Promise.all([minAnimPromise, onchainForgeBatch(badgeTrios)])
@@ -173,12 +216,27 @@ export default function Forge({
           resumeQuestToasts();
         })
         .catch(() => {
+          clearTimeout(s2);
+          clearTimeout(s3);
           setStrikeStep(0);
           setIsForging(false);
           resumeQuestToasts();
         });
       return;
     }
+
+    setStrikeStep(1);
+    forgeAudio.playStrike1();
+
+    setTimeout(() => {
+      setStrikeStep(2);
+      forgeAudio.playStrike2();
+    }, 200);
+
+    setTimeout(() => {
+      setStrikeStep(3);
+      forgeAudio.playStrike3();
+    }, 420);
 
     setTimeout(() => {
       const initialInk = inkBalance;

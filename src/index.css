@@ -235,6 +235,34 @@
   will-change: transform, opacity;
 }
 
+/* GPU-Composited Badge Medallion Hover Specular Sweep */
+@keyframes badgeHoverSweep {
+  0% {
+    transform: translate3d(-65px, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(165px, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.badge-hover-sheen {
+  opacity: 0;
+  transform: translate3d(-65px, 0, 0) skewX(-22deg);
+  will-change: transform, opacity;
+}
+
+.group:hover .badge-hover-sheen {
+  animation: badgeHoverSweep 0.72s ease-out forwards;
+}
+
 /* Obsidian Reliquary & Skin-Aware Surface Utilities */
 @layer components {
   .reliquary-backdrop {
@@ -996,7 +1024,8 @@ html[data-ui-theme="parchment"] .border-neutral-700:not(.ui-keep-dark):not(.ui-k
 @media (prefers-reduced-motion: reduce) {
   .animate-pack-sheen,
   .animate-btn-gloss-loop,
-  .animate-btn-gloss-once {
+  .animate-btn-gloss-once,
+  .group:hover .badge-hover-sheen {
     animation: none;
     opacity: 0;
   }

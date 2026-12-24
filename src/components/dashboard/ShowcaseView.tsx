@@ -66,10 +66,7 @@ export default function ShowcaseView() {
   const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
   const chainMode = useChainStore((state) => state.mode);
-  const chainTxStatus = useChainStore((state) => state.txStatus);
   const onchainInscribeSlot = useChainStore((state) => state.onchainInscribeSlot);
-  const isChainPending =
-    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
 
   const [isBonusGuideOpen, setIsBonusGuideOpen] = useState(false);
 
@@ -546,19 +543,17 @@ export default function ShowcaseView() {
               <Button
                 size="sm"
                 disabled={
-                  !stagedSlotId || !stagedBadge || isStagedWildcard || !canAfford || isChainPending
+                  !stagedSlotId || !stagedBadge || isStagedWildcard || !canAfford
                 }
                 onClick={() => {
                   if (chainMode === 'sepolia' && stagedSlotId && stagedBadge) {
-                    void onchainInscribeSlot(stagedSlotId, stagedBadge).then((ok) => {
-                      if (ok) cancelInscription();
-                    });
+                    void onchainInscribeSlot(stagedSlotId, stagedBadge);
                   } else {
                     confirmInscription();
                   }
                 }}
                 className={`h-8 px-3.5 text-xs font-bold gap-1 rounded-lg transition-all ${
-                  stagedSlotId && stagedBadge && !isStagedWildcard && canAfford && !isChainPending
+                  stagedSlotId && stagedBadge && !isStagedWildcard && canAfford
                     ? `${CONTROL_THEMES.ctaGlossyEmerald} cursor-pointer active:scale-95 ${
                         activeTutorialStep === 'inscribedBadge' ? CONTROL_THEMES.tutorialHighlight : ''
                       }`
@@ -566,7 +561,7 @@ export default function ShowcaseView() {
                 }`}
               >
                 <Check size={14} />
-                {isChainPending ? 'Submitting...' : 'Inscribe'}
+                Inscribe
               </Button>
             </div>
           </div>

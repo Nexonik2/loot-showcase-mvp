@@ -35,7 +35,6 @@ export default function GachaShrine({
   const delayCurve = useShowcaseStore((state) => state.gachaDelayCurve);
   const openingMode = useShowcaseStore((state) => state.gachaOpeningMode);
   const chainMode = useChainStore((state) => state.mode);
-  const onchainBuyPacks = useChainStore((state) => state.onchainBuyPacks);
 
   const [internalPackType, setInternalPackType] = useState<PackType>('explorer');
   const activePackType = controlledPackType ?? internalPackType;
@@ -50,6 +49,7 @@ export default function GachaShrine({
 
   const [batchCount, setBatchCount] = useState<number>(1);
   const [isOpeningActive, setIsOpeningActive] = useState<boolean>(false);
+  const [quickBuyOnOpen, setQuickBuyOnOpen] = useState<boolean>(false);
 
   const [selectedShapeBias, setSelectedShapeBias] = useState<BadgeShape | undefined>(undefined);
   const [selectedProjectBias, setSelectedProjectBias] = useState<string | undefined>(undefined);
@@ -73,6 +73,7 @@ export default function GachaShrine({
   useEffect(() => {
     setBatchCount(1);
     setIsOpeningActive(false);
+    setQuickBuyOnOpen(false);
   }, [activePackType]);
 
   useEffect(() => {
@@ -81,19 +82,19 @@ export default function GachaShrine({
     }
   }, [ownedCount, batchCount, isOpeningActive]);
 
-  const handleQuickBuyAndOpen = async () => {
+  const handleQuickBuyAndOpen = () => {
     if (inkBalance < currentConfig.cost) return;
     if (chainMode === 'sepolia') {
-      const bought = await onchainBuyPacks(activePackType, 1);
-      if (bought) {
-        setBatchCount(1);
-        setIsOpeningActive(true);
-      }
+      // Launch Spotlight Theater immediately at 0ms; atomic [buy_packs, open_packs_batch] runs in background
+      setBatchCount(1);
+      setQuickBuyOnOpen(true);
+      setIsOpeningActive(true);
       return;
     }
     const bought = buyPacks(activePackType, 1);
     if (bought) {
       setBatchCount(1);
+      setQuickBuyOnOpen(false);
       setIsOpeningActive(true);
     }
   };
@@ -131,7 +132,10 @@ export default function GachaShrine({
           inkBalance={inkBalance}
           activeBiasLabel={activeBiasLabel}
           onBatchCountChange={setBatchCount}
-          onStartOpening={() => setIsOpeningActive(true)}
+          onStartOpening={() => {
+            setQuickBuyOnOpen(false);
+            setIsOpeningActive(true);
+          }}
           onQuickBuyAndOpen={handleQuickBuyAndOpen}
         />
       </div>
@@ -141,13 +145,17 @@ export default function GachaShrine({
         <PackOpeningStage
           packType={activePackType}
           batchCount={batchCount}
+          quickBuy={quickBuyOnOpen}
           affiliation={{
             shape: activePackType === 'explorer' ? selectedShapeBias : undefined,
             projectId: activePackType === 'degen' ? selectedProjectBias : undefined,
           }}
           openingMode={openingMode}
           delayCurve={delayCurve}
-          onClose={() => setIsOpeningActive(false)}
+          onClose={() => {
+            setQuickBuyOnOpen(false);
+            setIsOpeningActive(false);
+          }}
         />
       )}
     </div>

@@ -44,11 +44,9 @@ export default function RewardsModal({
   const addInk = useShowcaseStore((state) => state.addInk);
 
   const chainMode = useChainStore((state) => state.mode);
-  const chainTxStatus = useChainStore((state) => state.txStatus);
   const onchainClaimDailyFaucet = useChainStore((state) => state.onchainClaimDailyFaucet);
   const onchainClaimCalendarDay = useChainStore((state) => state.onchainClaimCalendarDay);
-  const isChainPending =
-    chainMode === 'sepolia' && (chainTxStatus === 'submitting' || chainTxStatus === 'signing');
+  const onchainClaimCalendarDays = useChainStore((state) => state.onchainClaimCalendarDays);
 
   const dailyQuests = useQuestStore((state) => state.dailyQuests);
   const weeklyQuests = useQuestStore((state) => state.weeklyQuests);
@@ -136,7 +134,6 @@ export default function RewardsModal({
 
   const handleClaimDailyInk = (e: React.MouseEvent) => {
     if (chainMode === 'sepolia') {
-      if (isChainPending) return;
       triggerSparks(e, '#10b981');
       void onchainClaimDailyFaucet();
       return;
@@ -154,7 +151,7 @@ export default function RewardsModal({
   // Batch claim all ready Bounties + Daily Faucet (including any quest completed by claiming the Faucet)
   const handleClaimAllBounties = (e: React.MouseEvent) => {
     if (chainMode === 'sepolia') {
-      if (!isDailyFaucetClaimed && !isChainPending) {
+      if (!isDailyFaucetClaimed) {
         triggerSparks(e, '#10b981');
         void onchainClaimDailyFaucet();
       }
@@ -179,7 +176,6 @@ export default function RewardsModal({
 
   const handleClaimCalendarDay = (day: number, e: React.MouseEvent) => {
     if (chainMode === 'sepolia') {
-      if (isChainPending) return;
       triggerSparks(e, '#fbbf24');
       void onchainClaimCalendarDay(day);
       return;
@@ -188,14 +184,10 @@ export default function RewardsModal({
     claimCalendarDay(day);
   };
 
-  const handleClaimAllCalendar = async (days: number[], e: React.MouseEvent) => {
+  const handleClaimAllCalendar = (days: number[], e: React.MouseEvent) => {
     if (chainMode === 'sepolia') {
-      if (isChainPending) return;
       triggerSparks(e, '#fbbf24');
-      for (const day of days) {
-        const ok = await onchainClaimCalendarDay(day);
-        if (!ok) break;
-      }
+      void onchainClaimCalendarDays(days);
       return;
     }
     triggerSparks(e, '#fbbf24');
@@ -232,16 +224,13 @@ export default function RewardsModal({
       return (
         <Button
           type="button"
-          disabled={isChainPending}
-          onClick={(e) => void handleClaimAllCalendar(unclaimedCalendarDays, e)}
+          onClick={(e) => handleClaimAllCalendar(unclaimedCalendarDays, e)}
           className={`w-full h-9 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer ${CONTROL_THEMES.ctaGlossyEmerald}`}
         >
           <span>
-            {isChainPending
-              ? 'Submitting Starknet Tx...'
-              : `Claim All Unlocked (${unclaimedCalendarCount} ${
-                  unclaimedCalendarCount === 1 ? 'Day' : 'Days'
-                })`}
+            {`Claim All Unlocked (${unclaimedCalendarCount} ${
+              unclaimedCalendarCount === 1 ? 'Day' : 'Days'
+            })`}
           </span>
         </Button>
       );

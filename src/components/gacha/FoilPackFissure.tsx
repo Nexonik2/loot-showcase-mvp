@@ -13,6 +13,7 @@ interface FoilPackFissureProps {
   rarityLevel?: RevealRarityLevel;
   batchCount?: number;
   isInteractive?: boolean;
+  isChargingTension?: boolean;
   onTap?: () => void;
   disabled?: boolean;
 }
@@ -22,7 +23,7 @@ const CLIP_LEFT =
 const CLIP_RIGHT =
   'polygon(50% 0%, 100% 0%, 100% 100%, 50% 100%, 50.8% 87%, 49.2% 74%, 51.5% 61%, 48.6% 48%, 51.2% 35%, 49.1% 22%, 51.4% 11%)';
 const SEAM_EDGE_POINTS =
-  '100,0 102.8,28.6 98.2,57.2 102.4,91 97.2,124.8 103,158.6 98.4,192.4 101.6,226.2 100,260';
+  '100,3 102.8,28.6 98.2,57.2 102.4,91 97.2,124.8 103,158.6 98.4,192.4 101.6,226.2 100,255';
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '').trim();
@@ -54,6 +55,7 @@ interface PouchFaceProps {
 function PouchFace({ packType, cfg, batchCount, isBatch }: PouchFaceProps) {
   return (
     <>
+      <div className="absolute inset-0 bg-[#09090b]" />
       <div className={`absolute inset-0 bg-gradient-to-b ${cfg.gradient} opacity-95`} />
       <div
         className="absolute inset-0 pointer-events-none opacity-45"
@@ -142,19 +144,17 @@ const PRIMARY_RAY_MASK =
 const SECONDARY_RAY_MASK =
   'radial-gradient(closest-side, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.48) 32%, rgba(0,0,0,0.1) 66%, transparent 100%)';
 
-function VolumetricCrackLight({
+function UnboxedConicRays({
   coreColor,
   accentColor,
   isContracting,
   isBreach,
-  isInteractive,
   shouldReduceMotion,
 }: {
   coreColor: string;
   accentColor: string;
   isContracting: boolean;
   isBreach: boolean;
-  isInteractive: boolean;
   shouldReduceMotion: boolean | null;
 }) {
   const accentVertical = hexToRgba(accentColor, 0.56);
@@ -190,7 +190,7 @@ function VolumetricCrackLight({
 
   return (
     <div className="relative w-full h-full flex items-center justify-center">
-      {/* Layer 1: Primary Soft Conic Starburst */}
+      {/* Layer 1: Primary Soft Conic Starburst (fades naturally into stage backdrop) */}
       <motion.div
         animate={shouldReduceMotion ? undefined : { rotate: [0, 360] }}
         transition={
@@ -220,10 +220,22 @@ function VolumetricCrackLight({
           willChange: 'transform, opacity',
         }}
       />
+    </div>
+  );
+}
 
-      {/* Layer 3: Tight Elliptical Seam Bloom Wash */}
+function SeamBloomAndSpine({
+  coreColor,
+  accentColor,
+}: {
+  coreColor: string;
+  accentColor: string;
+}) {
+  return (
+    <div className="relative w-full h-full flex items-center justify-center">
+      {/* Tight Elliptical Seam Bloom Wash */}
       <div
-        className="absolute w-[150px] h-[250px] sm:w-[175px] sm:h-[275px]"
+        className="absolute w-[150px] h-[230px] sm:w-[175px] sm:h-[244px]"
         style={{
           background: `radial-gradient(ellipse 28% 48% at 50% 50%, rgba(255,255,255,0.88) 0%, ${hexToRgba(
             coreColor,
@@ -234,7 +246,7 @@ function VolumetricCrackLight({
 
       {/* Crisp Vertical Fissure Light Spine */}
       <div
-        className="absolute w-10 h-[310px] sm:h-[360px]"
+        className="absolute w-10 h-full"
         style={{
           background: `radial-gradient(ellipse 50% 50% at 50% 50%, rgba(255,255,255,0.92) 0%, ${hexToRgba(
             coreColor,
@@ -242,51 +254,70 @@ function VolumetricCrackLight({
           )} 22%, ${hexToRgba(accentColor, 0.36)} 54%, transparent 100%)`,
         }}
       />
-
-      {/* Layer 4: Horizontal Anamorphic Lens Flare & Hot Core (Beat 3 & Breach) */}
-      {(isContracting || isBreach) && (
-        <motion.div
-          initial={{ opacity: 0, scaleX: 0.35 }}
-          animate={
-            isContracting && isInteractive && !shouldReduceMotion
-              ? { opacity: [0.78, 1, 0.78], scaleX: [0.94, 1.12, 0.94] }
-              : { opacity: [0, 0.96, 0.78, 1], scaleX: [0.35, 1.05, 0.94, 1.12] }
-          }
-          transition={
-            isContracting && isInteractive && !shouldReduceMotion
-              ? { duration: 0.9, repeat: Infinity, ease: 'easeInOut' }
-              : { duration: 0.28, ease: 'easeOut' }
-          }
-          className="absolute inset-0 flex items-center justify-center"
-          style={{ willChange: 'transform, opacity' }}
-        >
-          {/* Wide soft horizontal aura */}
-          <div
-            className="absolute h-9 w-[220px] sm:w-[280px]"
-            style={{
-              background: `radial-gradient(ellipse 50% 50% at 50% 50%, #ffffff 0%, ${coreColor} 24%, ${hexToRgba(
-                accentColor,
-                0.65
-              )} 55%, transparent 100%)`,
-            }}
-          />
-          {/* Razor-thin horizontal streak */}
-          <div
-            className="absolute h-[3px] w-[260px] sm:w-[320px] rounded-full"
-            style={{
-              background: `linear-gradient(90deg, transparent 0%, ${accentColor} 18%, #ffffff 50%, ${accentColor} 82%, transparent 100%)`,
-            }}
-          />
-          {/* Hot central focal core */}
-          <div
-            className="absolute w-14 h-14 rounded-full"
-            style={{
-              background: `radial-gradient(closest-side, #ffffff 0%, ${coreColor} 38%, transparent 100%)`,
-            }}
-          />
-        </motion.div>
-      )}
     </div>
+  );
+}
+
+function HorizontalAnamorphicFlare({
+  coreColor,
+  accentColor,
+  isContracting,
+  isBreach,
+  isInteractive,
+  shouldReduceMotion,
+}: {
+  coreColor: string;
+  accentColor: string;
+  isContracting: boolean;
+  isBreach: boolean;
+  isInteractive: boolean;
+  shouldReduceMotion: boolean | null;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, scaleX: 0.35 }}
+      animate={
+        isBreach
+          ? { opacity: 1, scaleX: 1.12 }
+          : isContracting && isInteractive && !shouldReduceMotion
+            ? { opacity: [0.78, 1, 0.78], scaleX: [0.94, 1.12, 0.94] }
+            : { opacity: [0, 0.96, 0.78, 1], scaleX: [0.35, 1.05, 0.94, 1.12] }
+      }
+      transition={
+        isBreach
+          ? { duration: 0.14, ease: 'easeOut' }
+          : isContracting && isInteractive && !shouldReduceMotion
+            ? { duration: 0.9, repeat: Infinity, ease: 'easeInOut' }
+            : { duration: 0.28, ease: 'easeOut' }
+      }
+      className="relative w-full h-full flex items-center justify-center"
+      style={{ willChange: 'transform, opacity' }}
+    >
+      {/* Wide soft horizontal aura */}
+      <div
+        className="absolute h-9 w-[220px] sm:w-[280px]"
+        style={{
+          background: `radial-gradient(ellipse 50% 50% at 50% 50%, #ffffff 0%, ${coreColor} 24%, ${hexToRgba(
+            accentColor,
+            0.65
+          )} 55%, transparent 100%)`,
+        }}
+      />
+      {/* Razor-thin horizontal streak */}
+      <div
+        className="absolute h-[3px] w-[260px] sm:w-[320px] rounded-full"
+        style={{
+          background: `linear-gradient(90deg, transparent 0%, ${accentColor} 18%, #ffffff 50%, ${accentColor} 82%, transparent 100%)`,
+        }}
+      />
+      {/* Hot central focal core */}
+      <div
+        className="absolute w-14 h-14 rounded-full"
+        style={{
+          background: `radial-gradient(closest-side, #ffffff 0%, ${coreColor} 38%, transparent 100%)`,
+        }}
+      />
+    </motion.div>
   );
 }
 
@@ -357,6 +388,7 @@ export default function FoilPackFissure({
   rarityLevel = 'common',
   batchCount = 1,
   isInteractive = false,
+  isChargingTension = false,
   onTap,
   disabled = false,
 }: FoilPackFissureProps) {
@@ -529,22 +561,33 @@ export default function FoilPackFissure({
         <motion.div
           animate={
             isInteractive && tapCount === 0 && !shouldReduceMotion
-              ? { y: [0, -5, 0], rotate: [-0.6, 0.6, -0.6], scaleX: 1, scaleY: 1 }
-              : isInteractive && tapCount === 2 && !shouldReduceMotion
+              ? { y: [0, -5, 0], rotate: [-0.6, 0.6, -0.6], scaleX: 1, scaleY: 1, x: 0 }
+              : isChargingTension && tapCount === 2 && !shouldReduceMotion
                 ? {
-                    scaleX: [1.015, 1.032, 1.015],
-                    scaleY: [1.015, 1.028, 1.015],
-                    y: [0, -2, 0],
+                    x: [0, -1.8, 1.8, -1.2, 1.2, 0],
+                    scaleX: [1.015, 1.045, 1.02, 1.05, 1.015],
+                    scaleY: [1.015, 1.038, 1.02, 1.04, 1.015],
+                    y: [0, -1.5, 0],
                     rotate: 0,
                   }
-                : { y: 0, rotate: 0, scaleX: 1, scaleY: 1 }
+                : isInteractive && tapCount === 2 && !shouldReduceMotion
+                  ? {
+                      scaleX: [1.015, 1.032, 1.015],
+                      scaleY: [1.015, 1.028, 1.015],
+                      y: [0, -2, 0],
+                      rotate: 0,
+                      x: 0,
+                    }
+                  : { y: 0, rotate: 0, scaleX: 1, scaleY: 1, x: 0 }
           }
           transition={
             isInteractive && tapCount === 0 && !shouldReduceMotion
               ? { duration: 2.8, ease: 'easeInOut', repeat: Infinity }
-              : isInteractive && tapCount === 2 && !shouldReduceMotion
-                ? { duration: 1.45, repeat: Infinity, ease: 'easeInOut', delay: 0.36 }
-                : { duration: 0.16, ease: 'easeOut' }
+              : isChargingTension && tapCount === 2 && !shouldReduceMotion
+                ? { duration: 0.55, repeat: Infinity, ease: 'easeInOut', delay: 0.36 }
+                : isInteractive && tapCount === 2 && !shouldReduceMotion
+                  ? { duration: 1.45, repeat: Infinity, ease: 'easeInOut', delay: 0.36 }
+                  : { duration: 0.16, ease: 'easeOut' }
           }
           style={{ willChange: 'transform' }}
         >
@@ -618,21 +661,11 @@ export default function FoilPackFissure({
                   }}
                 />
 
-                {/* Layer 2: Beat 2 Neutral White Backlight */}
+                {/* Layer 2: Beat 2 Neutral White Backlight (Suppressed to prevent Beat 2 edge spill) */}
                 <motion.div
                   initial={{ opacity: 0, scale: 0.72 }}
-                  animate={
-                    tapCount === 2
-                      ? isInteractive && !shouldReduceMotion
-                        ? { opacity: [0.38, 0.56, 0.38], scale: [0.75, 0.82, 0.75] }
-                        : { opacity: 0.48, scale: 0.78 }
-                      : { opacity: 0, scale: 0.84 }
-                  }
-                  transition={
-                    tapCount === 2 && isInteractive && !shouldReduceMotion
-                      ? { duration: 1.5, ease: 'easeInOut', repeat: Infinity }
-                      : { duration: 0.36, ease: 'easeOut' }
-                  }
+                  animate={{ opacity: 0, scale: 0.84 }}
+                  transition={{ duration: 0.24, ease: 'easeOut' }}
                   className="absolute inset-0 rounded-full"
                   style={{
                     background:
@@ -641,33 +674,18 @@ export default function FoilPackFissure({
                   }}
                 />
 
-                {/* Layer 3: Beat 3–4 Rarity Atmospheric Aura */}
+                {/* Layer 3: Beat 3–4 Rarity Atmospheric Aura (Suppressed in Beat 3; fades out only on Beat 4 Breach) */}
                 <motion.div
                   initial={{ opacity: 0, scale: 0.82 }}
                   animate={
                     isBreach
-                      ? { opacity: 0, scale: 1.45 }
-                      : isContracting
-                        ? (isHighHit || isInteractive) && !shouldReduceMotion
-                          ? {
-                              opacity: [0.76, 0.94, 0.82, 0.98],
-                              scale: [0.92, 1.04, 0.96, 1.06],
-                            }
-                          : { opacity: 0.88, scale: 1.0 }
-                        : { opacity: 0, scale: 0.82 }
+                      ? { opacity: [0.65, 0], scale: [0.95, 1.45] }
+                      : { opacity: 0, scale: 0.82 }
                   }
                   transition={
                     isBreach
                       ? { duration: 0.3, ease: 'easeOut' }
-                      : isContracting
-                        ? {
-                            duration: isHighHit ? 0.34 : 0.48,
-                            repeat:
-                              (isHighHit || isInteractive) && !shouldReduceMotion ? Infinity : 0,
-                            repeatType: 'reverse',
-                            ease: 'easeInOut',
-                          }
-                        : { duration: 0.36, ease: 'easeOut' }
+                      : { duration: 0.24, ease: 'easeOut' }
                   }
                   className="absolute inset-0 rounded-full"
                   style={{
@@ -700,17 +718,17 @@ export default function FoilPackFissure({
             />
           )}
 
-          {/* Blazing Edge-to-Edge Interior Crack Cavity (z-0, scaleX-only to prevent vertical shift) */}
+          {/* Inverted-Mask Interior Crack Cavity (z-0): oversized horizontally so the opaque jagged foil halves act as the exact tear mask */}
           {isSplitPeel && (
-            <div className="absolute inset-0 pointer-events-none z-0 overflow-visible">
+            <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
               <motion.div
-                initial={{ opacity: 0, scaleX: 0.65 }}
+                initial={{ opacity: 0 }}
                 animate={
                   isBreach
-                    ? { opacity: [1, 0], scaleX: [1, 1.35] }
+                    ? { opacity: [1, 0] }
                     : isContracting
-                      ? { opacity: 1, scaleX: 1 }
-                      : { opacity: [0, 0.42, 0.5, 0.96], scaleX: [0.65, 0.78, 0.86, 1] }
+                      ? { opacity: 1 }
+                      : { opacity: [0, 0.55, 0.72, 1] }
                 }
                 transition={
                   isBreach
@@ -721,9 +739,16 @@ export default function FoilPackFissure({
                 }
                 className="w-full h-full"
                 style={{
-                  clipPath: 'polygon(36% 0%, 64% 0%, 58% 100%, 42% 100%)',
-                  background: `radial-gradient(ellipse 46% 56% at 50% 50%, #ffffff 0%, ${activeFx.core} 42%, transparent 82%), linear-gradient(90deg, transparent 16%, ${activeFx.accent} 36%, #ffffff 50%, ${activeFx.accent} 64%, transparent 84%)`,
-                  willChange: 'transform, opacity',
+                  clipPath:
+                    tapCount >= 3
+                      ? 'polygon(28% 1.2%, 44% 0.6%, 56% 0.6%, 72% 1.2%, 72% 98.6%, 28% 98.6%)'
+                      : 'polygon(24% 2.0%, 39% 0.8%, 61% 0.8%, 76% 2.0%, 76% 98.4%, 24% 98.4%)',
+                  background: `radial-gradient(ellipse 65% 58% at 50% 50%, #ffffff 0%, ${activeFx.core} 48%, ${activeFx.accent} 88%, ${activeFx.accent} 100%)`,
+                  WebkitMaskImage:
+                    'linear-gradient(180deg, transparent 0%, #000 3%, #000 96.5%, transparent 100%)',
+                  maskImage:
+                    'linear-gradient(180deg, transparent 0%, #000 3%, #000 96.5%, transparent 100%)',
+                  willChange: 'opacity',
                 }}
               />
             </div>
@@ -823,22 +848,24 @@ export default function FoilPackFissure({
             </div>
           )}
 
-          {/* Foreground Soft Layered Volumetric Rays + Anamorphic Flare (mix-blend-screen OVER Foil Halves) */}
+          {/* Unboxed Volumetric Conic Rays (fades naturally into Spotlight Theater backdrop) */}
           {isSplitPeel && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] h-[340px] sm:w-[400px] sm:h-[400px] z-20 mix-blend-screen overflow-visible"
+              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[380px] h-[380px] sm:w-[440px] sm:h-[440px] z-20 mix-blend-screen overflow-visible"
             >
               <motion.div
-                initial={{ opacity: 0, scale: 0.42 }}
+                initial={{ opacity: 0, scale: 0.5 }}
                 animate={
                   isBreach
                     ? { opacity: [1, 0], scale: [1.06, 1.48] }
                     : isContracting
-                      ? { opacity: [0.84, 1, 0.88, 1], scale: [0.88, 1.06, 0.94, 1.1] }
-                      : isInteractive && !shouldReduceMotion
-                        ? { opacity: [0.46, 0.64, 0.46], scale: [0.6, 0.66, 0.6] }
-                        : { opacity: [0, 0.2, 0.25, 0.56], scale: [0.42, 0.48, 0.52, 0.64] }
+                      ? { opacity: [0.78, 0.95, 0.82, 0.95], scale: [0.92, 1.08, 0.96, 1.12] }
+                      : isChargingTension && !shouldReduceMotion
+                        ? { opacity: [0.42, 0.58, 0.42], scale: [0.74, 0.86, 0.74] }
+                        : isInteractive && !shouldReduceMotion
+                          ? { opacity: [0.42, 0.56, 0.42], scale: [0.72, 0.78, 0.72] }
+                          : { opacity: [0, 0.22, 0.34, 0.52], scale: [0.5, 0.62, 0.7, 0.78] }
                 }
                 transition={
                   isBreach
@@ -851,14 +878,128 @@ export default function FoilPackFissure({
                           repeatType: 'reverse',
                           ease: 'easeInOut',
                         }
-                      : isInteractive && !shouldReduceMotion
-                        ? { duration: 1.5, ease: 'easeInOut', repeat: Infinity }
-                        : { duration: 0.36, times: [0, 0.22, 0.48, 1], ease: 'easeOut' }
+                      : isChargingTension && !shouldReduceMotion
+                        ? { duration: 0.68, ease: 'easeInOut', repeat: Infinity }
+                        : isInteractive && !shouldReduceMotion
+                          ? { duration: 1.5, ease: 'easeInOut', repeat: Infinity }
+                          : { duration: 0.36, times: [0, 0.22, 0.48, 1], ease: 'easeOut' }
                 }
                 className="w-full h-full"
                 style={{ transformOrigin: '50% 50%', willChange: 'transform, opacity' }}
               >
-                <VolumetricCrackLight
+                <UnboxedConicRays
+                  coreColor={activeFx.core}
+                  accentColor={activeFx.accent}
+                  isContracting={isContracting}
+                  isBreach={isBreach}
+                  shouldReduceMotion={shouldReduceMotion}
+                />
+              </motion.div>
+            </div>
+          )}
+
+          {/* Softly Vertical-Masked Seam Bloom, Vertical Spine & Beat 3 Ignition Flare (no harsh horizontal wall) */}
+          {isSplitPeel && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-20 mix-blend-screen"
+              style={{
+                WebkitMaskImage:
+                  'linear-gradient(180deg, transparent 0%, #000 7%, #000 92%, transparent 100%)',
+                maskImage:
+                  'linear-gradient(180deg, transparent 0%, #000 7%, #000 92%, transparent 100%)',
+              }}
+            >
+              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] h-full sm:w-[400px]">
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.72 }}
+                  animate={
+                    isBreach
+                      ? { opacity: [1, 0], scale: [1.04, 1.38] }
+                      : isContracting
+                        ? { opacity: [0.84, 1, 0.88, 1], scale: [0.92, 1.04, 0.96, 1.06] }
+                        : isChargingTension && !shouldReduceMotion
+                          ? { opacity: [0.58, 0.88, 0.58], scale: [0.84, 0.96, 0.84] }
+                          : isInteractive && !shouldReduceMotion
+                            ? { opacity: [0.46, 0.64, 0.46], scale: [0.82, 0.88, 0.82] }
+                            : { opacity: [0, 0.24, 0.36, 0.62], scale: [0.72, 0.78, 0.82, 0.88] }
+                  }
+                  transition={
+                    isBreach
+                      ? { duration: 0.24, ease: 'easeOut' }
+                      : isContracting
+                        ? {
+                            duration: isHighHit ? 0.3 : rarityLevel === 'common' ? 0.45 : 0.42,
+                            repeat:
+                              (isHighHit || isInteractive) && !shouldReduceMotion ? Infinity : 0,
+                            repeatType: 'reverse',
+                            ease: 'easeInOut',
+                          }
+                        : isChargingTension && !shouldReduceMotion
+                          ? { duration: 0.68, ease: 'easeInOut', repeat: Infinity }
+                          : isInteractive && !shouldReduceMotion
+                            ? { duration: 1.5, ease: 'easeInOut', repeat: Infinity }
+                            : { duration: 0.36, times: [0, 0.22, 0.48, 1], ease: 'easeOut' }
+                  }
+                  className="w-full h-full"
+                  style={{ transformOrigin: '50% 50%', willChange: 'transform, opacity' }}
+                >
+                  <SeamBloomAndSpine
+                    coreColor={activeFx.core}
+                    accentColor={activeFx.accent}
+                  />
+                </motion.div>
+              </div>
+
+              {/* Beat 3 180ms White-Hot Seam Ignition Flare (Bridges Beat 2 White -> Rarity Hue) */}
+              {isContracting && (
+                <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[25] flex items-center justify-center">
+                  <motion.div
+                    initial={{ opacity: 0.95, scale: 0.6 }}
+                    animate={{ opacity: [0.95, 1, 0], scale: [0.6, 1.25, 1.4] }}
+                    transition={{ duration: 0.18, ease: 'easeOut' }}
+                    className="w-28 h-60 rounded-full"
+                    style={{
+                      background: `radial-gradient(ellipse 46% 52% at 50% 50%, #ffffff 0%, ${rarityFx.core} 36%, ${hexToRgba(
+                        rarityFx.accent,
+                        0.5
+                      )} 68%, transparent 100%)`,
+                      willChange: 'transform, opacity',
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Unclipped Horizontal Anamorphic Lens Flare & Hot Core (Beat 3 & Breach, Centered Vertically) */}
+          {tapCount >= 3 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] h-[340px] sm:w-[400px] sm:h-[400px] z-20 mix-blend-screen overflow-visible"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.88 }}
+                animate={
+                  isBreach
+                    ? { opacity: [1, 0], scale: [1.06, 1.48] }
+                    : { opacity: [0.84, 1, 0.88, 1], scale: [0.88, 1.06, 0.94, 1.1] }
+                }
+                transition={
+                  isBreach
+                    ? { duration: 0.24, ease: 'easeOut' }
+                    : {
+                        duration: isHighHit ? 0.3 : rarityLevel === 'common' ? 0.45 : 0.42,
+                        repeat:
+                          (isHighHit || isInteractive) && !shouldReduceMotion ? Infinity : 0,
+                        repeatType: 'reverse',
+                        ease: 'easeInOut',
+                      }
+                }
+                className="w-full h-full"
+                style={{ transformOrigin: '50% 50%', willChange: 'transform, opacity' }}
+              >
+                <HorizontalAnamorphicFlare
                   coreColor={activeFx.core}
                   accentColor={activeFx.accent}
                   isContracting={isContracting}
@@ -892,28 +1033,6 @@ export default function FoilPackFissure({
                     rarityFx.accent,
                     0.55
                   )}`,
-                  willChange: 'transform, opacity',
-                }}
-              />
-            </div>
-          )}
-
-          {/* Beat 3 180ms White-Hot Seam Ignition Flare (Bridges Beat 2 White -> Rarity Hue) */}
-          {isContracting && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[25] mix-blend-screen flex items-center justify-center"
-            >
-              <motion.div
-                initial={{ opacity: 0.95, scale: 0.6 }}
-                animate={{ opacity: [0.95, 1, 0], scale: [0.6, 1.25, 1.4] }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
-                className="w-28 h-60 rounded-full"
-                style={{
-                  background: `radial-gradient(ellipse 46% 52% at 50% 50%, #ffffff 0%, ${rarityFx.core} 36%, ${hexToRgba(
-                    rarityFx.accent,
-                    0.5
-                  )} 68%, transparent 100%)`,
                   willChange: 'transform, opacity',
                 }}
               />

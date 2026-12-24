@@ -15,7 +15,7 @@ import { Slider } from '@/components/ui/slider';
 import BadgeCard from '@/components/BadgeCard';
 import { PROJECT_ICON_VECTORS } from '@/lib/badgeVectors';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES, TIER_THEMES, UI_THEME_META } from '@/lib/theme';
-import { useChainStore } from '@/store/useChainStore';
+import { isSponsoredPaymasterActive, useChainStore } from '@/store/useChainStore';
 import {
   setMasterVolume,
   setAudioMuted,
@@ -110,11 +110,11 @@ export default function DevPanel() {
   const chainMode = useChainStore((state) => state.mode);
   const setChainMode = useChainStore((state) => state.setMode);
   const isSessionDeployed = useChainStore((state) => state.isSessionDeployed);
-  const chainTxStatus = useChainStore((state) => state.txStatus);
+  const paymasterEnabled = useChainStore((state) => state.paymasterEnabled);
   const onchainTestnetAdvanceDays = useChainStore((state) => state.onchainTestnetAdvanceDays);
   const resetSepoliaTutorial = useChainStore((state) => state.resetSepoliaTutorial);
   const isSepoliaMode = chainMode === 'sepolia';
-  const isChainBusy = chainTxStatus === 'submitting' || chainTxStatus === 'signing';
+  const canExecuteOnchain = isSessionDeployed || isSponsoredPaymasterActive(paymasterEnabled);
 
   // Aggregate collection breakdown for the Stats tab
   const summary = useMemo(() => {
@@ -560,10 +560,10 @@ export default function DevPanel() {
                       <div className="grid grid-cols-2 gap-2">
                         <Button
                           size="sm"
-                          disabled={!isSessionDeployed || isChainBusy}
+                          disabled={!canExecuteOnchain}
                           onClick={() => void onchainTestnetAdvanceDays(1)}
                           className={`ui-keep-dark h-8 text-xs font-medium rounded-lg ${
-                            !isSessionDeployed || isChainBusy
+                            !canExecuteOnchain
                               ? CONTROL_THEMES.ctaDisabled
                               : 'bg-blue-950/85 border border-blue-800/75 text-blue-200 hover:bg-blue-900 hover:text-white transition-all active:scale-95 cursor-pointer'
                           }`}
@@ -572,10 +572,10 @@ export default function DevPanel() {
                         </Button>
                         <Button
                           size="sm"
-                          disabled={!isSessionDeployed || isChainBusy}
+                          disabled={!canExecuteOnchain}
                           onClick={() => void onchainTestnetAdvanceDays(5)}
                           className={`ui-keep-dark h-8 text-xs font-medium rounded-lg ${
-                            !isSessionDeployed || isChainBusy
+                            !canExecuteOnchain
                               ? CONTROL_THEMES.ctaDisabled
                               : 'bg-blue-950/85 border border-blue-800/75 text-blue-200 hover:bg-blue-900 hover:text-white transition-all active:scale-95 cursor-pointer'
                           }`}
@@ -585,10 +585,10 @@ export default function DevPanel() {
                       </div>
                       <Button
                         size="sm"
-                        disabled={!isSessionDeployed || isChainBusy}
+                        disabled={!canExecuteOnchain}
                         onClick={() => void onchainTestnetAdvanceDays(50)}
                         className={`ui-keep-dark h-8 w-full text-xs font-semibold rounded-lg ${
-                          !isSessionDeployed || isChainBusy
+                          !canExecuteOnchain
                             ? CONTROL_THEMES.ctaDisabled
                             : 'bg-purple-950/75 border border-purple-700/70 text-purple-200 hover:bg-purple-900/80 hover:text-white transition-all active:scale-95 cursor-pointer'
                         }`}
