@@ -13,6 +13,8 @@ interface DeploymentConfig {
   seasonStartTimestamp: number;
   eligibilityMerkleRoot: string;
   starknetEligibilityMerkleRoot?: string;
+  vrfPublicKeyX?: string;
+  vrfPublicKeyY?: string;
   deployedAt: string | null;
 }
 
@@ -40,6 +42,21 @@ const envPaymasterUrl =
     ? String(import.meta.env.VITE_AVNU_PAYMASTER_URL).trim()
     : '';
 
+const envVrfEndpointUrl =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_VRF_ENDPOINT_URL
+    ? String(import.meta.env.VITE_VRF_ENDPOINT_URL).trim()
+    : '';
+
+const envVrfPublicKeyX =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_VRF_PUBLIC_KEY_X
+    ? String(import.meta.env.VITE_VRF_PUBLIC_KEY_X).trim()
+    : '';
+
+const envVrfPublicKeyY =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_VRF_PUBLIC_KEY_Y
+    ? String(import.meta.env.VITE_VRF_PUBLIC_KEY_Y).trim()
+    : '';
+
 export const STARKNET_CONFIG = {
   network: deployment.network || 'SN_SEPOLIA',
   rpcUrl: envRpcUrl || deployment.rpcUrl || 'https://starknet-sepolia.drpc.org',
@@ -51,6 +68,9 @@ export const STARKNET_CONFIG = {
   seasonStartTimestamp: deployment.seasonStartTimestamp || 0,
   eligibilityMerkleRoot: deployment.eligibilityMerkleRoot || '',
   starknetEligibilityMerkleRoot: deployment.starknetEligibilityMerkleRoot || '',
+  vrfEndpointUrl: envVrfEndpointUrl || '/api/vrf-reveal',
+  vrfPublicKeyX: envVrfPublicKeyX || deployment.vrfPublicKeyX || '',
+  vrfPublicKeyY: envVrfPublicKeyY || deployment.vrfPublicKeyY || '',
   paymasterUrl: envPaymasterUrl || DEFAULT_PAYMASTER_URL,
   paymasterApiKey: envPaymasterApiKey,
   LOW_GAS_THRESHOLD_WEI: 150_000_000_000_000_000n,

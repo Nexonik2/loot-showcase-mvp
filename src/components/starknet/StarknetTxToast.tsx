@@ -25,6 +25,10 @@ export default function StarknetTxToast() {
   const txMessage = useChainStore((s) => s.txMessage);
   const pendingTxCount = useChainStore((s) => s.pendingTxCount);
   const isPackStageActive = useChainStore((s) => s.isPackStageActive);
+  const vrfStage = useChainStore((s) => s.vrfStage);
+  const pendingPackCommit = useChainStore((s) => s.pendingPackCommit);
+  const pendingForgeCommit = useChainStore((s) => s.pendingForgeCommit);
+  const recoverPendingCommit = useChainStore((s) => s.recoverPendingCommit);
   const lastTxHash = useChainStore((s) => s.lastTxHash);
   const lastError = useChainStore((s) => s.lastError);
   const paymasterEnabled = useChainStore((s) => s.paymasterEnabled);
@@ -45,7 +49,20 @@ export default function StarknetTxToast() {
     return () => clearTimeout(timer);
   }, [mode, txStatus, lastTxHash, txMessage, isWalletModalOpen, clearTxStatus]);
 
-  if (mode !== 'sepolia' || txStatus === 'idle' || isWalletModalOpen) {
+  const pendingCommitKind =
+    vrfStage === 'idle'
+      ? pendingPackCommit
+        ? 'pack'
+        : pendingForgeCommit
+          ? 'forge'
+          : null
+      : null;
+
+  if (mode !== 'sepolia' || isWalletModalOpen) {
+    return null;
+  }
+
+  if (txStatus === 'idle' && !pendingCommitKind) {
     return null;
   }
 
@@ -115,6 +132,9 @@ export default function StarknetTxToast() {
               {txStatus === 'error' && (
                 <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
               )}
+              {txStatus === 'idle' && pendingCommitKind && (
+                <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+              )}
 
               <div className="flex flex-col gap-1 min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -122,6 +142,11 @@ export default function StarknetTxToast() {
                     {isPending && pendingTitle}
                     {txStatus === 'confirmed' && (txMessage ?? 'Transaction confirmed')}
                     {txStatus === 'error' && (lastError ?? 'Transaction failed')}
+                    {txStatus === 'idle' &&
+                      pendingCommitKind &&
+                      (pendingCommitKind === 'pack'
+                        ? 'Unrevealed pack roll ready'
+                        : 'Unrevealed Forge roll ready')}
                   </span>
                 </div>
 
@@ -186,7 +211,24 @@ export default function StarknetTxToast() {
             </div>
           )}
 
-          {/* Quick Open Wallet CTA on Error (when low-gas banner didn't already show it) */}
+          {/* Quick Open Wallet / Recover Pending Commit CTAs */}
+          {pendingCommitKind && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-700/50 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200">
+              <span className="truncate">
+                {pendingCommitKind === 'pack'
+                  ? 'Pending sealed pack roll'
+                  : 'Pending sealed Forge roll'}
+              </span>
+              <button
+                type="button"
+                onClick={() => void recoverPendingCommit(pendingCommitKind)}
+                className="font-semibold text-amber-300 hover:text-white underline-offset-2 hover:underline shrink-0 cursor-pointer"
+              >
+                {pendingCommitKind === 'pack' ? 'Reveal Pending Roll' : 'Reveal Pending Forge'}
+              </button>
+            </div>
+          )}
+
           {txStatus === 'error' && !isLowGas && (
             <div className="flex items-center justify-end pl-6">
               <button

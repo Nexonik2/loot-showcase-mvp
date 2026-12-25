@@ -16,7 +16,18 @@ import {
   type TutorialProgress,
 } from './useShowcaseStore';
 import { calculateShowcaseTotalYield } from '@/lib/inscriptionYield';
-import { isContractConfigured, isPaymasterConfigured } from '@/lib/starknet/config';
+import { STARKNET_CONFIG, isContractConfigured, isPaymasterConfigured } from '@/lib/starknet/config';
+import {
+  VRF_FALLBACK_BLOCKS,
+  computeForgePayloadHash,
+  computePackPayloadHash,
+  computeVrfInputHash,
+  requestVrfProof,
+  verifyEcvrfProof,
+  type PendingForgeCommit,
+  type PendingPackCommit,
+  type VrfCommitKind,
+} from '@/lib/starknet/vrf';
 import {
   QA_TEST_WALLETS,
   connectInjectedEvmWallet,
@@ -30,19 +41,28 @@ import {
   buildBuyPacksCall,
   buildClaimCalendarDayCall,
   buildClaimDailyFaucetCall,
+  buildCommitForgeCall,
+  buildCommitOpenPacksCall,
   buildForgeBatchCall,
   buildInscribeSlotCall,
   buildMintShowcaseCall,
-  buildOpenPacksBatchCall,
+  buildRevealForgeCall,
+  buildRevealForgeFallbackCall,
+  buildRevealOpenPacksCall,
+  buildRevealOpenPacksFallbackCall,
   buildSwapShowcaseSlotsCall,
   buildTestnetAdvanceDaysCall,
   deployStarknetSessionAccount,
+  encodeForgeTrios,
   executeAlignEvmWallet,
   executeAlignStarknetWallet,
+  fetchCurrentBlockNumber,
   fetchOnchainPlayerData,
   fetchSessionAccountStatus,
+  parseForgeCommitFromReceipt,
   parseForgedBadgesFromReceipt,
   parseOpenedBadgesFromReceipt,
+  parsePackCommitFromReceipt,
   type ExecutionModeOptions,
   type TxExecutionResult,
 } from '@/lib/starknet/onchainAdapter';
@@ -60,6 +80,7 @@ import {
 export type NetworkMode = 'sandbox' | 'sepolia';
 export type TxStatus = 'idle' | 'signing' | 'submitting' | 'confirmed' | 'error';
 export type TxKind = 'gameplay' | 'wallet' | null;
+export type VrfStage = 'idle' | 'committing' | 'proving' | 'revealing';
 
 const SANDBOX_BACKUP_KEY = 'loot-showcase-sandbox-backup';
 const SESSION_KEY_STORAGE = 'loot-showcase-starknet-session-key';
@@ -401,6 +422,9 @@ export interface ChainState {
   txStatus: TxStatus;
   txKind: TxKind;
   txMessage: string | null;
+  vrfStage: VrfStage;
+  pendingPackCommit: PendingPackCommit | null;
+  pendingForgeCommit: PendingForgeCommit | null;
   pendingTxCount: number;
   isSyncing: boolean;
   isPackStageActive: boolean;
@@ -455,6 +479,7 @@ export interface ChainState {
   onchainSwapShowcaseSlots: (slotA: number, slotB: number) => Promise<boolean>;
   onchainMintShowcase: () => Promise<boolean>;
   onchainTestnetAdvanceDays: (days: number) => Promise<boolean>;
+  recoverPendingCommit: (kind: VrfCommitKind) => Promise<Badge[] | null>;
 }
 
 let txQueueInstance: StarknetTxQueue | null = null;
@@ -600,6 +625,9 @@ export const useChainStore = create<ChainState>()(
       txStatus: 'idle',
       txKind: null,
       txMessage: null,
+      vrfStage: 'idle',
+      pendingPackCommit: null,
+      pendingForgeCommit: null,
       pendingTxCount: 0,
       isSyncing: false,
       isPackStageActive: false,
@@ -653,6 +681,9 @@ export const useChainStore = create<ChainState>()(
             txStatus: 'idle',
             txKind: null,
             txMessage: null,
+            vrfStage: 'idle',
+            pendingPackCommit: null,
+            pendingForgeCommit: null,
             pendingTxCount: 0,
             isSyncing: false,
             lastError: null,
@@ -733,6 +764,9 @@ export const useChainStore = create<ChainState>()(
           txStatus: 'idle',
           txKind: null,
           txMessage: null,
+          vrfStage: 'idle',
+          pendingPackCommit: null,
+          pendingForgeCommit: null,
           pendingTxCount: 0,
           isSyncing: false,
           lastError: null,
@@ -819,6 +853,8 @@ export const useChainStore = create<ChainState>()(
               isStarknetAligned: payload.starknetAligned,
               isShowcaseMinted: payload.showcaseMinted,
               holderMultBps: payload.holderMultBps,
+              pendingPackCommit: payload.pendingPackCommit,
+              pendingForgeCommit: payload.pendingForgeCommit,
               sepoliaTutorialProgress: mergeSepoliaTutorialFromPayload(
                 { ...DEFAULT_TUTORIAL_PROGRESS, ...state.sepoliaTutorialProgress },
                 payload
@@ -1217,37 +1253,99 @@ export const useChainStore = create<ChainState>()(
         if (!validateGameplayGuard()) {
           throw new Error(get().lastError || 'Wallet is not ready for Starknet transactions.');
         }
+        const player = get().starknetAddress!;
+        set({ vrfStage: 'committing', lastError: null });
 
-        const pulledBadges = await getTxQueue().enqueue<Badge[]>({
-          id: `open-${packType}-${Date.now()}`,
-          label: 'Packs unsealed onchain',
-          calls: [buildOpenPacksBatchCall(packType, count, affiliation)],
-          coalesce: false,
-          parseReceipt: ({ provider, contract, receipt, txHash }) =>
-            parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash),
-          onSettled: (badges) => {
-            useShowcaseStore
-              .getState()
-              .applyOptimisticChainUpdate((state) =>
-                computeOptimisticOpenPacksState(state, packType, count, badges)
-              );
-            set((state) => ({
-              sepoliaTutorialProgress: {
-                ...DEFAULT_TUTORIAL_PROGRESS,
-                ...state.sepoliaTutorialProgress,
-                openedPack: true,
-              },
-            }));
-          },
-        });
+        try {
+          const commit = await getTxQueue().enqueue<PendingPackCommit | null>({
+            id: `commit-open-${packType}-${Date.now()}`,
+            label: 'Sealing pack roll onchain',
+            calls: [buildCommitOpenPacksCall(packType, count, affiliation)],
+            coalesce: false,
+            parseReceipt: ({ provider, contract, receipt, txHash }) =>
+              parsePackCommitFromReceipt(provider, contract, receipt, txHash),
+            onSettled: (parsedCommit) => {
+              useShowcaseStore.getState().applyOptimisticChainUpdate((state) => ({
+                unopenedPacks: {
+                  ...state.unopenedPacks,
+                  [packType]: Math.max(0, (state.unopenedPacks[packType] || 0) - count),
+                },
+              }));
+              if (parsedCommit) {
+                set({ pendingPackCommit: parsedCommit });
+              }
+            },
+          });
 
-        return pulledBadges;
+          set({ vrfStage: 'proving' });
+          const reveal = await requestVrfProof({
+            endpointUrl: STARKNET_CONFIG.vrfEndpointUrl,
+            player,
+            kind: 'pack',
+            contractAddress: STARKNET_CONFIG.contractAddress,
+          });
+          if (STARKNET_CONFIG.vrfPublicKeyX && STARKNET_CONFIG.vrfPublicKeyY) {
+            const expectedMsg = commit
+              ? computeVrfInputHash({
+                  contractAddress: STARKNET_CONFIG.contractAddress,
+                  chainId: STARKNET_CONFIG.network,
+                  player,
+                  kind: 'pack',
+                  commitId: commit.commitId,
+                  commitBlock: commit.commitBlock,
+                  payloadHash: computePackPayloadHash(commit),
+                })
+              : reveal.msgHash;
+            const check = verifyEcvrfProof({
+              pkX: STARKNET_CONFIG.vrfPublicKeyX,
+              pkY: STARKNET_CONFIG.vrfPublicKeyY,
+              msgHash: expectedMsg,
+              proof: reveal.proof,
+            });
+            if (!check.valid) {
+              throw new Error(`Invalid VRF proof returned by server: ${check.reason ?? 'failed'}`);
+            }
+          }
+
+          set({ vrfStage: 'revealing' });
+          const pulledBadges = await getTxQueue().enqueue<Badge[]>({
+            id: `reveal-open-${packType}-${Date.now()}`,
+            label: 'Packs unsealed onchain',
+            calls: [buildRevealOpenPacksCall(player, reveal.proof)],
+            coalesce: false,
+            parseReceipt: ({ provider, contract, receipt, txHash }) =>
+              parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash),
+            onSettled: (badges) => {
+              useShowcaseStore
+                .getState()
+                .applyOptimisticChainUpdate((state) =>
+                  computeOptimisticOpenPacksState(state, packType, 0, badges)
+                );
+              set((state) => ({
+                vrfStage: 'idle',
+                pendingPackCommit: null,
+                sepoliaTutorialProgress: {
+                  ...DEFAULT_TUTORIAL_PROGRESS,
+                  ...state.sepoliaTutorialProgress,
+                  openedPack: true,
+                },
+              }));
+            },
+          });
+
+          return pulledBadges;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Pack reveal failed';
+          set({ vrfStage: 'idle', txStatus: 'error', txKind: 'gameplay', lastError: msg });
+          throw err;
+        }
       },
 
       onchainQuickBuyAndOpen: async (packType, count, affiliation) => {
         if (!validateGameplayGuard()) {
           throw new Error(get().lastError || 'Wallet is not ready for Starknet transactions.');
         }
+        const player = get().starknetAddress!;
         const totalCost = PACK_CONFIGS[packType].cost * count;
         const showcase = useShowcaseStore.getState();
         if (showcase.inkBalance < totalCost) {
@@ -1256,11 +1354,12 @@ export const useChainStore = create<ChainState>()(
           throw new Error(msg);
         }
 
-        // Optimistically deduct INK at 0ms while the atomic [buy_packs, open_packs_batch] runs.
+        // Optimistically deduct INK at 0ms while the atomic [buy_packs, commit_open_packs] runs.
         showcase.applyOptimisticChainUpdate((state) => ({
           inkBalance: Math.max(0, state.inkBalance - totalCost),
         }));
         set((state) => ({
+          vrfStage: 'committing',
           lastError: null,
           sepoliaTutorialProgress: {
             ...DEFAULT_TUTORIAL_PROGRESS,
@@ -1269,34 +1368,86 @@ export const useChainStore = create<ChainState>()(
           },
         }));
 
-        const pulledBadges = await getTxQueue().enqueue<Badge[]>({
-          id: `quickbuy-open-${packType}-${Date.now()}`,
-          label: `Bought & unsealed ${count}x ${packType}`,
-          calls: [
-            buildBuyPacksCall(packType, count),
-            buildOpenPacksBatchCall(packType, count, affiliation),
-          ],
-          coalesce: false,
-          parseReceipt: ({ provider, contract, receipt, txHash }) =>
-            parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash),
-          onSettled: (badges) => {
-            // Do not deduct unopenedPacks since buy_packs bought them in the same multicall.
-            useShowcaseStore
-              .getState()
-              .applyOptimisticChainUpdate((state) =>
-                computeOptimisticOpenPacksState(state, packType, 0, badges)
-              );
-            set((state) => ({
-              sepoliaTutorialProgress: {
-                ...DEFAULT_TUTORIAL_PROGRESS,
-                ...state.sepoliaTutorialProgress,
-                openedPack: true,
-              },
-            }));
-          },
-        });
+        try {
+          const commit = await getTxQueue().enqueue<PendingPackCommit | null>({
+            id: `quickbuy-commit-${packType}-${Date.now()}`,
+            label: `Bought & sealed ${count}x ${packType}`,
+            calls: [
+              buildBuyPacksCall(packType, count),
+              buildCommitOpenPacksCall(packType, count, affiliation),
+            ],
+            coalesce: false,
+            parseReceipt: ({ provider, contract, receipt, txHash }) =>
+              parsePackCommitFromReceipt(provider, contract, receipt, txHash),
+            onSettled: (parsedCommit) => {
+              if (parsedCommit) {
+                set({ pendingPackCommit: parsedCommit });
+              }
+            },
+          });
 
-        return pulledBadges;
+          set({ vrfStage: 'proving' });
+          const reveal = await requestVrfProof({
+            endpointUrl: STARKNET_CONFIG.vrfEndpointUrl,
+            player,
+            kind: 'pack',
+            contractAddress: STARKNET_CONFIG.contractAddress,
+          });
+          if (STARKNET_CONFIG.vrfPublicKeyX && STARKNET_CONFIG.vrfPublicKeyY) {
+            const expectedMsg = commit
+              ? computeVrfInputHash({
+                  contractAddress: STARKNET_CONFIG.contractAddress,
+                  chainId: STARKNET_CONFIG.network,
+                  player,
+                  kind: 'pack',
+                  commitId: commit.commitId,
+                  commitBlock: commit.commitBlock,
+                  payloadHash: computePackPayloadHash(commit),
+                })
+              : reveal.msgHash;
+            const check = verifyEcvrfProof({
+              pkX: STARKNET_CONFIG.vrfPublicKeyX,
+              pkY: STARKNET_CONFIG.vrfPublicKeyY,
+              msgHash: expectedMsg,
+              proof: reveal.proof,
+            });
+            if (!check.valid) {
+              throw new Error(`Invalid VRF proof returned by server: ${check.reason ?? 'failed'}`);
+            }
+          }
+
+          set({ vrfStage: 'revealing' });
+          const pulledBadges = await getTxQueue().enqueue<Badge[]>({
+            id: `quickbuy-reveal-${packType}-${Date.now()}`,
+            label: `Unsealed ${count}x ${packType}`,
+            calls: [buildRevealOpenPacksCall(player, reveal.proof)],
+            coalesce: false,
+            parseReceipt: ({ provider, contract, receipt, txHash }) =>
+              parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash),
+            onSettled: (badges) => {
+              useShowcaseStore
+                .getState()
+                .applyOptimisticChainUpdate((state) =>
+                  computeOptimisticOpenPacksState(state, packType, 0, badges)
+                );
+              set((state) => ({
+                vrfStage: 'idle',
+                pendingPackCommit: null,
+                sepoliaTutorialProgress: {
+                  ...DEFAULT_TUTORIAL_PROGRESS,
+                  ...state.sepoliaTutorialProgress,
+                  openedPack: true,
+                },
+              }));
+            },
+          });
+
+          return pulledBadges;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Quick buy & reveal failed';
+          set({ vrfStage: 'idle', txStatus: 'error', txKind: 'gameplay', lastError: msg });
+          throw err;
+        }
       },
 
       onchainForgeBatch: async (trios, opts) => {
@@ -1337,33 +1488,97 @@ export const useChainStore = create<ChainState>()(
           return deterministicOutputs;
         }
 
-        const mintedBadges = await getTxQueue().enqueue<Badge[]>({
-          id: `forge-${Date.now()}`,
-          label:
-            trios.length === 1
-              ? 'Forge confirmed onchain'
-              : `Forged ${trios.length}x onchain`,
-          calls: [buildForgeBatchCall(trios)],
-          coalesce: false,
-          parseReceipt: ({ provider, contract, receipt, txHash }) =>
-            parseForgedBadgesFromReceipt(provider, contract, receipt, txHash),
-          onSettled: (badges) => {
-            useShowcaseStore
-              .getState()
-              .applyOptimisticChainUpdate((state) =>
-                computeOptimisticForgeState(state, trios, badges)
-              );
-            set((state) => ({
-              sepoliaTutorialProgress: {
-                ...DEFAULT_TUTORIAL_PROGRESS,
-                ...state.sepoliaTutorialProgress,
-                forgedBadge: true,
-              },
-            }));
-          },
-        });
+        const player = get().starknetAddress!;
+        const encodedTrios = encodeForgeTrios(trios);
+        set({ vrfStage: 'committing', lastError: null });
 
-        return mintedBadges;
+        try {
+          const commit = await getTxQueue().enqueue<PendingForgeCommit | null>({
+            id: `commit-forge-${Date.now()}`,
+            label:
+              trios.length === 1 ? 'Sealing Forge roll onchain' : `Sealing ${trios.length}x Forge`,
+            calls: [buildCommitForgeCall(trios)],
+            coalesce: false,
+            parseReceipt: ({ provider, contract, receipt, txHash }) =>
+              parseForgeCommitFromReceipt(provider, contract, receipt, txHash, encodedTrios),
+            onSettled: (parsedCommit) => {
+              // Deduct INK and burn input badges on commit; outputs arrive on reveal.
+              useShowcaseStore
+                .getState()
+                .applyOptimisticChainUpdate((state) =>
+                  computeOptimisticForgeState(state, trios, [])
+                );
+              if (parsedCommit) {
+                set({ pendingForgeCommit: parsedCommit });
+              }
+            },
+          });
+
+          set({ vrfStage: 'proving' });
+          const reveal = await requestVrfProof({
+            endpointUrl: STARKNET_CONFIG.vrfEndpointUrl,
+            player,
+            kind: 'forge',
+            contractAddress: STARKNET_CONFIG.contractAddress,
+          });
+          if (STARKNET_CONFIG.vrfPublicKeyX && STARKNET_CONFIG.vrfPublicKeyY) {
+            const expectedMsg = commit
+              ? computeVrfInputHash({
+                  contractAddress: STARKNET_CONFIG.contractAddress,
+                  chainId: STARKNET_CONFIG.network,
+                  player,
+                  kind: 'forge',
+                  commitId: commit.commitId,
+                  commitBlock: commit.commitBlock,
+                  payloadHash: computeForgePayloadHash(commit),
+                })
+              : reveal.msgHash;
+            const check = verifyEcvrfProof({
+              pkX: STARKNET_CONFIG.vrfPublicKeyX,
+              pkY: STARKNET_CONFIG.vrfPublicKeyY,
+              msgHash: expectedMsg,
+              proof: reveal.proof,
+            });
+            if (!check.valid) {
+              throw new Error(`Invalid VRF proof returned by server: ${check.reason ?? 'failed'}`);
+            }
+          }
+
+          set({ vrfStage: 'revealing' });
+          const mintedBadges = await getTxQueue().enqueue<Badge[]>({
+            id: `reveal-forge-${Date.now()}`,
+            label:
+              trios.length === 1
+                ? 'Forge confirmed onchain'
+                : `Forged ${trios.length}x onchain`,
+            calls: [buildRevealForgeCall(player, reveal.proof)],
+            coalesce: false,
+            parseReceipt: ({ provider, contract, receipt, txHash }) =>
+              parseForgedBadgesFromReceipt(provider, contract, receipt, txHash),
+            onSettled: (badges) => {
+              useShowcaseStore
+                .getState()
+                .applyOptimisticChainUpdate((state) =>
+                  computeOptimisticForgeState(state, [], badges)
+                );
+              set((state) => ({
+                vrfStage: 'idle',
+                pendingForgeCommit: null,
+                sepoliaTutorialProgress: {
+                  ...DEFAULT_TUTORIAL_PROGRESS,
+                  ...state.sepoliaTutorialProgress,
+                  forgedBadge: true,
+                },
+              }));
+            },
+          });
+
+          return mintedBadges;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Forge reveal failed';
+          set({ vrfStage: 'idle', txStatus: 'error', txKind: 'gameplay', lastError: msg });
+          throw err;
+        }
       },
 
       onchainInscribeSlot: async (slotId, badge) => {
@@ -1463,6 +1678,128 @@ export const useChainStore = create<ChainState>()(
           });
 
         return true;
+      },
+
+      recoverPendingCommit: async (kind) => {
+        if (!validateGameplayGuard()) return null;
+        const player = get().starknetAddress!;
+        const commit = kind === 'pack' ? get().pendingPackCommit : get().pendingForgeCommit;
+        if (!commit) return null;
+
+        set({ vrfStage: 'proving', lastError: null });
+        let revealProof = null;
+        try {
+          const reveal = await requestVrfProof({
+            endpointUrl: STARKNET_CONFIG.vrfEndpointUrl,
+            player,
+            kind,
+            contractAddress: STARKNET_CONFIG.contractAddress,
+            maxRetries: 2,
+          });
+          if (STARKNET_CONFIG.vrfPublicKeyX && STARKNET_CONFIG.vrfPublicKeyY) {
+            const payloadHash =
+              kind === 'pack'
+                ? computePackPayloadHash(commit as PendingPackCommit)
+                : computeForgePayloadHash(commit as PendingForgeCommit);
+            const expectedMsg = computeVrfInputHash({
+              contractAddress: STARKNET_CONFIG.contractAddress,
+              chainId: STARKNET_CONFIG.network,
+              player,
+              kind,
+              commitId: commit.commitId,
+              commitBlock: commit.commitBlock,
+              payloadHash,
+            });
+            const check = verifyEcvrfProof({
+              pkX: STARKNET_CONFIG.vrfPublicKeyX,
+              pkY: STARKNET_CONFIG.vrfPublicKeyY,
+              msgHash: expectedMsg,
+              proof: reveal.proof,
+            });
+            if (!check.valid) {
+              throw new Error(`Invalid VRF proof: ${check.reason ?? 'failed'}`);
+            }
+          }
+          revealProof = reveal.proof;
+        } catch (vrfErr) {
+          try {
+            const currentBlock = await fetchCurrentBlockNumber();
+            const unlockBlock = commit.commitBlock + VRF_FALLBACK_BLOCKS;
+            if (currentBlock < unlockBlock) {
+              const remaining = unlockBlock - currentBlock;
+              set({
+                vrfStage: 'idle',
+                txStatus: 'error',
+                txKind: 'gameplay',
+                lastError: `VRF server unavailable (${vrfErr instanceof Error ? vrfErr.message : 'error'}). Fallback unlocks in ${remaining} block${remaining === 1 ? '' : 's'}.`,
+              });
+              return null;
+            }
+          } catch {
+            set({
+              vrfStage: 'idle',
+              txStatus: 'error',
+              txKind: 'gameplay',
+              lastError: vrfErr instanceof Error ? vrfErr.message : 'Failed to recover commit',
+            });
+            return null;
+          }
+        }
+
+        set({ vrfStage: 'revealing' });
+        try {
+          const badges = await getTxQueue().enqueue<Badge[]>({
+            id: `recover-${kind}-${Date.now()}`,
+            label:
+              kind === 'pack'
+                ? revealProof
+                  ? 'Pending packs unsealed'
+                  : 'Pending packs settled (fallback)'
+                : revealProof
+                  ? 'Pending forge settled'
+                  : 'Pending forge settled (fallback)',
+            calls: [
+              kind === 'pack'
+                ? revealProof
+                  ? buildRevealOpenPacksCall(player, revealProof)
+                  : buildRevealOpenPacksFallbackCall(player)
+                : revealProof
+                  ? buildRevealForgeCall(player, revealProof)
+                  : buildRevealForgeFallbackCall(player),
+            ],
+            coalesce: false,
+            parseReceipt: ({ provider, contract, receipt, txHash }) =>
+              kind === 'pack'
+                ? parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash)
+                : parseForgedBadgesFromReceipt(provider, contract, receipt, txHash),
+            onSettled: (settledBadges) => {
+              if (kind === 'pack') {
+                useShowcaseStore
+                  .getState()
+                  .applyOptimisticChainUpdate((state) =>
+                    computeOptimisticOpenPacksState(state, 'explorer', 0, settledBadges)
+                  );
+                set({ vrfStage: 'idle', pendingPackCommit: null });
+              } else {
+                useShowcaseStore
+                  .getState()
+                  .applyOptimisticChainUpdate((state) =>
+                    computeOptimisticForgeState(state, [], settledBadges)
+                  );
+                set({ vrfStage: 'idle', pendingForgeCommit: null });
+              }
+            },
+          });
+          return badges;
+        } catch (err) {
+          set({
+            vrfStage: 'idle',
+            txStatus: 'error',
+            txKind: 'gameplay',
+            lastError: err instanceof Error ? err.message : 'Failed to settle pending commit',
+          });
+          return null;
+        }
       },
     }),
     {

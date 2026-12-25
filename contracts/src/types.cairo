@@ -30,6 +30,7 @@ const TWO_POW_11_U128: u128 = 0x800;
 const TWO_POW_16_U128: u128 = 0x10000;
 const TWO_POW_32_U128: u128 = 0x100000000;
 const TWO_POW_40_U128: u128 = 0x10000000000;
+const TWO_POW_48_U128: u128 = 0x1000000000000;
 const TWO_POW_64_U128: u128 = 0x10000000000000000;
 
 #[derive(Copy, Drop, Serde, PartialEq, Debug)]
@@ -73,6 +74,39 @@ pub struct PackStash {
     pub explorer_nonce: u32,
     pub adventurer_nonce: u32,
     pub degen_nonce: u32,
+}
+
+#[derive(Copy, Drop, Serde, PartialEq, Debug)]
+pub struct PendingPackCommit {
+    pub commit_id: u64,
+    pub commit_block: u64,
+    pub pack_type: u8,
+    pub count: u32,
+    pub bias: u8,
+    pub base_nonce: u32,
+}
+
+#[derive(Copy, Drop, Serde, PartialEq, Debug)]
+pub struct PendingForgeCommit {
+    pub commit_id: u64,
+    pub commit_block: u64,
+    pub recipe_count: u8,
+    pub base_nonce: u64,
+}
+
+pub fn empty_pending_pack_commit() -> PendingPackCommit {
+    PendingPackCommit {
+        commit_id: 0,
+        commit_block: 0,
+        pack_type: 0,
+        count: 0,
+        bias: 0,
+        base_nonce: 0,
+    }
+}
+
+pub fn empty_pending_forge_commit() -> PendingForgeCommit {
+    PendingForgeCommit { commit_id: 0, commit_block: 0, recipe_count: 0, base_nonce: 0 }
 }
 
 pub fn default_player_state() -> PlayerState {
@@ -388,6 +422,62 @@ pub impl PackStashStorePacking of StorePacking<PackStash, felt252> {
             explorer_nonce: exp_n.try_into().unwrap(),
             adventurer_nonce: adv_n.try_into().unwrap(),
             degen_nonce: deg_n.try_into().unwrap(),
+        }
+    }
+}
+
+pub impl PendingPackCommitStorePacking of StorePacking<PendingPackCommit, felt252> {
+    fn pack(value: PendingPackCommit) -> felt252 {
+        let low: u128 = value.commit_id.into() + value.commit_block.into() * TWO_POW_64_U128;
+        let high: u128 = value.pack_type.into()
+            + value.count.into() * TWO_POW_8_U128
+            + value.bias.into() * TWO_POW_40_U128
+            + value.base_nonce.into() * TWO_POW_48_U128;
+        u256 { low, high }.try_into().unwrap()
+    }
+
+    fn unpack(value: felt252) -> PendingPackCommit {
+        let u: u256 = value.into();
+        let d8: NonZero<u128> = TWO_POW_8_U128.try_into().unwrap();
+        let d32: NonZero<u128> = TWO_POW_32_U128.try_into().unwrap();
+        let d64: NonZero<u128> = TWO_POW_64_U128.try_into().unwrap();
+
+        let (commit_block_u, commit_id_u) = DivRem::div_rem(u.low, d64);
+        let (hi1, pack_type_u) = DivRem::div_rem(u.high, d8);
+        let (hi2, count_u) = DivRem::div_rem(hi1, d32);
+        let (base_nonce_u, bias_u) = DivRem::div_rem(hi2, d8);
+
+        PendingPackCommit {
+            commit_id: commit_id_u.try_into().unwrap(),
+            commit_block: commit_block_u.try_into().unwrap(),
+            pack_type: pack_type_u.try_into().unwrap(),
+            count: count_u.try_into().unwrap(),
+            bias: bias_u.try_into().unwrap(),
+            base_nonce: base_nonce_u.try_into().unwrap(),
+        }
+    }
+}
+
+pub impl PendingForgeCommitStorePacking of StorePacking<PendingForgeCommit, felt252> {
+    fn pack(value: PendingForgeCommit) -> felt252 {
+        let low: u128 = value.commit_id.into() + value.commit_block.into() * TWO_POW_64_U128;
+        let high: u128 = value.recipe_count.into() + value.base_nonce.into() * TWO_POW_8_U128;
+        u256 { low, high }.try_into().unwrap()
+    }
+
+    fn unpack(value: felt252) -> PendingForgeCommit {
+        let u: u256 = value.into();
+        let d8: NonZero<u128> = TWO_POW_8_U128.try_into().unwrap();
+        let d64: NonZero<u128> = TWO_POW_64_U128.try_into().unwrap();
+
+        let (commit_block_u, commit_id_u) = DivRem::div_rem(u.low, d64);
+        let (base_nonce_u, recipe_count_u) = DivRem::div_rem(u.high, d8);
+
+        PendingForgeCommit {
+            commit_id: commit_id_u.try_into().unwrap(),
+            commit_block: commit_block_u.try_into().unwrap(),
+            recipe_count: recipe_count_u.try_into().unwrap(),
+            base_nonce: base_nonce_u.try_into().unwrap(),
         }
     }
 }

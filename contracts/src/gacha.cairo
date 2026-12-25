@@ -146,6 +146,10 @@ pub fn resolve_skeleton_badge_id(
 }
 
 pub fn validate_pack_bias(pack_type: u8, bias: u8) {
+    assert(
+        pack_type == PACK_EXPLORER || pack_type == PACK_ADVENTURER || pack_type == PACK_DEGEN,
+        'Invalid pack type',
+    );
     if bias == NONE_BIAS {
         return;
     }

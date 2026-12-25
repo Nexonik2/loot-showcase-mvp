@@ -1,3 +1,7 @@
+use core::ec::stark_curve;
+use core::ec::{EcPointTrait, EcStateTrait};
+use core::integer::u512_safe_div_rem_by_u256;
+use core::num::traits::WideMul;
 use core::poseidon::poseidon_hash_span;
 use loot_showcase::alignment::{
     ISRC6, compute_alignment_msg_hash, compute_eligibility_leaf,
@@ -14,6 +18,11 @@ use loot_showcase::types::{
     combine_holder_mult_bps, decode_badge_id, empty_showcase_grid, encode_badge_id,
     is_wildcard_id,
 };
+use loot_showcase::vrf::{
+    STARK_ORDER_U256, VRF_KIND_FORGE, VRF_KIND_PACK, VrfProof, compute_dleq_challenge,
+    compute_forge_payload_hash, compute_pack_payload_hash, compute_vrf_input_hash, hash_to_curve,
+    verify_ecvrf_proof,
+};
 use snforge_std::signature::secp256k1_curve::{
     Secp256k1CurveKeyPairImpl, Secp256k1CurveSignerImpl,
 };
@@ -28,6 +37,120 @@ use starknet::eth_signature::is_eth_signature_valid;
 use starknet::secp256_trait::Signature;
 
 const SEASON_START: u64 = 1_700_000_000;
+const TEST_VRF_SK: felt252 = 0x123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdf0;
+const TEST_VRF_PK_X: felt252 = 0x55250c2e64771e60858b018ae0d8b98a324e2206bf597c9b3bc98cc0197dfbe;
+const TEST_VRF_PK_Y: felt252 = 0x64ba606acd0aea10780508b5890d561ec8269498ae667a11d6358cf77d9406d;
+
+fn mul_mod_n(a: u256, b: u256) -> u256 {
+    let prod = a.wide_mul(b);
+    let (_, rem) = u512_safe_div_rem_by_u256(prod, STARK_ORDER_U256.try_into().unwrap());
+    rem
+}
+
+fn add_mod_n(a: u256, b: u256) -> u256 {
+    let rem_a = a % STARK_ORDER_U256;
+    let rem_b = b % STARK_ORDER_U256;
+    let diff = STARK_ORDER_U256 - rem_a;
+    if rem_b >= diff {
+        rem_b - diff
+    } else {
+        rem_a + rem_b
+    }
+}
+
+fn prove_vrf_test(sk: felt252, msg_hash: felt252) -> VrfProof {
+    let g_pt = EcPointTrait::new_nz(stark_curve::GEN_X, stark_curve::GEN_Y).unwrap();
+    let mut pk_state = EcStateTrait::init();
+    pk_state.add_mul(sk, g_pt);
+    let (pk_x, pk_y) = pk_state.finalize_nz().unwrap().coordinates();
+
+    let h_pt = hash_to_curve(msg_hash);
+    let mut gamma_state = EcStateTrait::init();
+    gamma_state.add_mul(sk, h_pt);
+    let (gamma_x, gamma_y) = gamma_state.finalize_nz().unwrap().coordinates();
+    let (h_x, h_y) = h_pt.coordinates();
+
+    let mut nonce_counter: u32 = 0;
+    loop {
+        let k_raw: u256 = poseidon_hash_span(
+            array!['LOOT_VRF_NONCE_V1', sk, msg_hash, nonce_counter.into()].span(),
+        )
+            .into();
+        let k_u = k_raw % STARK_ORDER_U256;
+        if k_u != 0 {
+            let k: felt252 = k_u.try_into().unwrap();
+            let mut u_state = EcStateTrait::init();
+            u_state.add_mul(k, g_pt);
+            let (u_x, u_y) = u_state.finalize_nz().unwrap().coordinates();
+
+            let mut v_state = EcStateTrait::init();
+            v_state.add_mul(k, h_pt);
+            let (v_x, v_y) = v_state.finalize_nz().unwrap().coordinates();
+
+            let c = compute_dleq_challenge(
+                msg_hash, pk_x, pk_y, h_x, h_y, gamma_x, gamma_y, u_x, u_y, v_x, v_y,
+            );
+            if c != 0 {
+                let s_u = add_mod_n(k_u, mul_mod_n(c.into(), sk.into()));
+                if s_u != 0 {
+                    let s: felt252 = s_u.try_into().unwrap();
+                    break VrfProof { gamma_x, gamma_y, c, s };
+                }
+            }
+        }
+        nonce_counter += 1;
+    }
+}
+
+fn open_packs_vrf(
+    dispatcher: ILootShowcaseDispatcher,
+    player: ContractAddress,
+    pack_type: u8,
+    count: u32,
+    bias: u8,
+) -> Array<u16> {
+    cheat_caller_address(dispatcher.contract_address, player, CheatSpan::TargetCalls(1));
+    dispatcher.commit_open_packs(pack_type, count, bias);
+    let commit = dispatcher.get_pending_pack_commit(player);
+    let payload_hash = compute_pack_payload_hash(
+        commit.pack_type, commit.count, commit.bias, commit.base_nonce,
+    );
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let msg_hash = compute_vrf_input_hash(
+        dispatcher.contract_address,
+        chain_id,
+        player,
+        VRF_KIND_PACK,
+        commit.commit_id,
+        commit.commit_block,
+        payload_hash,
+    );
+    let proof = prove_vrf_test(TEST_VRF_SK, msg_hash);
+    dispatcher.reveal_open_packs(player, proof)
+}
+
+fn forge_batch_vrf(
+    dispatcher: ILootShowcaseDispatcher,
+    player: ContractAddress,
+    recipes: Span<(u16, u16, u16)>,
+) -> Array<u16> {
+    cheat_caller_address(dispatcher.contract_address, player, CheatSpan::TargetCalls(1));
+    dispatcher.commit_forge(recipes);
+    let (commit, stored_recipes) = dispatcher.get_pending_forge_commit(player);
+    let payload_hash = compute_forge_payload_hash(commit.base_nonce, stored_recipes.span());
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let msg_hash = compute_vrf_input_hash(
+        dispatcher.contract_address,
+        chain_id,
+        player,
+        VRF_KIND_FORGE,
+        commit.commit_id,
+        commit.commit_block,
+        payload_hash,
+    );
+    let proof = prove_vrf_test(TEST_VRF_SK, msg_hash);
+    dispatcher.reveal_forge(player, proof)
+}
 
 fn owner_addr() -> ContractAddress {
     0x111111.try_into().unwrap()
@@ -109,6 +232,8 @@ fn deploy_showcase_with_roots(evm_root: felt252, sn_root: felt252) -> ILootShowc
     calldata.append(SEASON_START.into());
     calldata.append(evm_root);
     calldata.append(sn_root);
+    calldata.append(TEST_VRF_PK_X);
+    calldata.append(TEST_VRF_PK_Y);
     let (contract_address, _) = contract.deploy(@calldata).unwrap();
     cheat_block_timestamp(contract_address, SEASON_START + 100, CheatSpan::Indefinite);
     ILootShowcaseDispatcher { contract_address }
@@ -342,9 +467,9 @@ fn test_split_rng_bias_invariance_and_batch_opening() {
         day += 1;
     }
 
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.buy_packs(PACK_DEGEN, 3);
-    let pulls = dispatcher.open_packs_batch(PACK_DEGEN, 3, 5); // Project 5 bias
+    let pulls = open_packs_vrf(dispatcher, player_a(), PACK_DEGEN, 3, 5); // Project 5 bias
     assert!(pulls.len() == 15, "Expected 15 badges from 3 packs");
 
     let snap = dispatcher.get_player_snapshot(player_a());
@@ -390,9 +515,9 @@ fn test_all_three_forge_recipes_and_batch_and_inscribe() {
         }
         d += 1;
     }
-    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(2));
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
     dispatcher.buy_packs(PACK_EXPLORER, 12); // 1800 INK => 60 badges!
-    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 12, 0); // Shape 0 bias
+    let pulls = open_packs_vrf(dispatcher, player_b(), PACK_EXPLORER, 12, 0); // Shape 0 bias
     assert!(pulls.len() == 60, "Expected 60 badges");
 
     // Pick 3 matching T5 badges or 2 same + 1 diff for Mixed-Project Shape Merge from Shape 0 pool
@@ -450,8 +575,8 @@ fn test_all_three_forge_recipes_and_batch_and_inscribe() {
         let before_1 = dispatcher.balance_of(player_b(), fb1.into());
         let before_2 = dispatcher.balance_of(player_b(), fb2.into());
         let before_3 = dispatcher.balance_of(player_b(), fb3.into());
-        cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
-        let forged_id = dispatcher.forge_badges(fb1, fb2, fb3);
+        let forged_out = forge_batch_vrf(dispatcher, player_b(), array![(fb1, fb2, fb3)].span());
+        let forged_id = *forged_out.at(0);
         let (ft, _, _) = decode_badge_id(forged_id);
         assert!(ft == 4, "Expected T4 forge output");
         assert!(dispatcher.balance_of(player_b(), forged_id.into()) >= 1, "Forged output missing");
@@ -510,9 +635,8 @@ fn test_all_three_forge_recipes_and_batch_and_inscribe() {
             j0 += 1;
         }
         if bfound {
-            cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
-            let batch_out = dispatcher.forge_batch(array![(bb1, bb2, bb3)].span());
-            assert!(batch_out.len() == 1, "Expected 1 badge from forge_batch");
+            let batch_out = forge_batch_vrf(dispatcher, player_b(), array![(bb1, bb2, bb3)].span());
+            assert!(batch_out.len() == 1, "Expected 1 badge from commit_forge");
         }
     }
 
@@ -760,8 +884,7 @@ fn bench_claim_faucet() {
 fn bench_open_1_pack() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 1, 2);
+    let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 1, 2);
     assert!(pulls.len() == 5, "Expected 5 badges");
 }
 
@@ -776,8 +899,7 @@ fn bench_open_5_packs() {
     dispatcher.claim_calendar_day(1); // +150
     dispatcher.claim_calendar_day(2); // +150
     dispatcher.buy_packs(PACK_EXPLORER, 4); // 1 starter + 4 = 5 packs
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 5, 1);
+    let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 5, 1);
     assert!(pulls.len() == 25, "Expected 25 badges");
 }
 
@@ -796,9 +918,9 @@ fn bench_open_10_packs() {
         }
         d += 1;
     }
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.buy_packs(PACK_EXPLORER, 10);
-    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 10, 1);
+    let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 10, 1);
     assert!(pulls.len() == 50, "Expected 50 badges");
 }
 
@@ -809,7 +931,6 @@ fn bench_forge_1() {
     cheat_block_timestamp(
         dispatcher.contract_address, SEASON_START + 15 * SECONDS_PER_DAY, CheatSpan::Indefinite,
     );
-    // Transfer 3 regular T5 badges via packs to player_a and forge 1
     let mut d: u8 = 1;
     while d <= 10 {
         if d != 3 && d != 6 && d != 9 {
@@ -818,9 +939,9 @@ fn bench_forge_1() {
         }
         d += 1;
     }
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.buy_packs(PACK_EXPLORER, 10);
-    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 10, 0);
+    let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 10, 0);
     let mut s0: Array<u16> = array![];
     let mut i: usize = 0;
     while i < pulls.len() {
@@ -863,17 +984,15 @@ fn bench_forge_1() {
         i0 += 1;
     }
     assert!(ok, "Expected valid T5 trio");
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    let out = dispatcher.forge_badges(b1, b2, b3);
-    assert!(out < 320, "Expected regular forged badge");
+    let out_arr = forge_batch_vrf(dispatcher, player_a(), array![(b1, b2, b3)].span());
+    assert!(*out_arr.at(0) < 320, "Expected regular forged badge");
 }
 
 #[test]
 fn bench_inscribe_slot() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    let pulls = dispatcher.open_packs_batch(PACK_EXPLORER, 1, NONE_BIAS);
+    let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 1, NONE_BIAS);
     let mut reg: u16 = 0;
     let mut i: usize = 0;
     while i < pulls.len() {
@@ -887,6 +1006,46 @@ fn bench_inscribe_slot() {
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.inscribe_slot(1, reg);
     assert!(dispatcher.get_showcase_yield(player_a()) >= 2, "Expected yield");
+}
+
+#[test]
+fn test_ecvrf_vector_parity_with_ts() {
+    let contract: ContractAddress =
+        0x045f60fab9d6885422ea8944eeca5ece4f13e56394cb168ce8e7001bf29920b9.try_into().unwrap();
+    let payload_hash = compute_pack_payload_hash(2, 1, 7, 0);
+    assert!(
+        payload_hash == 0x5618508bb1f454d857672e72253852e93ca64c0a2d45084c9650b970f76ed80,
+        "payload_hash mismatch vs TS",
+    );
+    let msg_hash = compute_vrf_input_hash(
+        contract, 'SN_SEPOLIA', player_a(), VRF_KIND_PACK, 1, 42000, payload_hash,
+    );
+    assert!(
+        msg_hash == 0x6f6997dd90005f647811ce9a7ac085c568dda132d5b77e71de29d1a67fbab25,
+        "msg_hash mismatch vs TS",
+    );
+    let (h_x, h_y) = hash_to_curve(msg_hash).coordinates();
+    assert!(
+        h_x == 0x3577a0f6ec33f5094ab0d07010941c4d500f9cec4aa4183f0d5ac7ba5d99b33
+            && h_y == 0x1f7ded5489a914b4ba51df64052f942af37d4cc246119458de18b1dac3626ae,
+        "hash_to_curve mismatch vs TS",
+    );
+    let proof = prove_vrf_test(TEST_VRF_SK, msg_hash);
+    assert!(
+        proof.gamma_x == 0x2e9a530b933c6f4c82e4dbdb8bdd3aeed81e89f1e4f3bedd6a30ac5da67086c
+            && proof.gamma_y == 0x35d9aa4f65441fbb8fa25ae0f382e4aade640f286ceff4c8c788beb04fde4af,
+        "gamma mismatch vs TS",
+    );
+    assert!(
+        proof.c == 0x562abba7f9c1eb04576f49df84e1b107615220feba8a65ff0aa8f43664c7e5e
+            && proof.s == 0x1833bfee35643d41df237c13c19985a29fc8a2209cec1ebd9c3848f7772ec9b,
+        "DLEQ (c, s) mismatch vs TS",
+    );
+    let out = verify_ecvrf_proof(TEST_VRF_PK_X, TEST_VRF_PK_Y, msg_hash, proof);
+    assert!(
+        out == 0x107d3df50208a0d4c307df50c2ba76cef35416de441948e97e0393f88c499e8,
+        "VRF output mismatch vs TS",
+    );
 }
 
 #[test]

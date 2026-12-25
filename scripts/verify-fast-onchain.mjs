@@ -122,6 +122,8 @@ after(async () => {
 const adapter = await server.ssrLoadModule('/src/lib/starknet/onchainAdapter.ts');
 const cfgMod = await server.ssrLoadModule('/src/lib/starknet/config.ts');
 const queueMod = await server.ssrLoadModule('/src/lib/starknet/txQueue.ts');
+const vrfMod = await server.ssrLoadModule('/src/lib/starknet/vrf.ts');
+const vrfServer = await import('../server/vrfSigner.mjs');
 const chainStoreMod = await server.ssrLoadModule('/src/store/useChainStore.ts');
 const showcaseStoreMod = await server.ssrLoadModule('/src/store/useShowcaseStore.ts');
 
@@ -258,11 +260,22 @@ describe('1. Fast-lane PRE_CONFIRMED wait, event retry & SNIP-9 caching', () => 
         [
           Contract.prototype,
           'parseEvents',
-          () => [{ PacksOpened: { badge_ids: [0, 1, 2, 3, 4] } }],
+          () => [
+            {
+              PackOpenCommitted: {
+                commit_id: 7n,
+                commit_block: 42000n,
+                pack_type: 0n,
+                count: 1n,
+                bias: 255n,
+                base_nonce: 0n,
+              },
+            },
+          ],
         ],
       ],
       async () => {
-        const quickRes = await adapter.executeQuickBuyAndOpen(
+        const quickRes = await adapter.executeQuickBuyAndCommit(
           TEST_SESSION_ADDR,
           TEST_SESSION_PRIV,
           'explorer',
@@ -270,10 +283,11 @@ describe('1. Fast-lane PRE_CONFIRMED wait, event retry & SNIP-9 caching', () => 
           undefined,
           { usePaymaster: true, isSessionDeployed: true }
         );
-        assert.equal(quickRes.badges.length, 5);
+        assert.equal(quickRes.commit?.commitId, '7');
+        assert.equal(quickRes.commit?.commitBlock, 42000);
         assert.equal(sent[0].calls.length, 2);
         assert.equal(sent[0].calls[0].entrypoint, 'buy_packs');
-        assert.equal(sent[0].calls[1].entrypoint, 'open_packs_batch');
+        assert.equal(sent[0].calls[1].entrypoint, 'commit_open_packs');
         assert.equal(sent[0].snip9, '2');
         assert.equal(rpcSnip9Calls, 0);
 
@@ -388,7 +402,7 @@ describe('2. StarknetTxQueue — Coalescing, barrier fusion, drain-only sync & r
     assert.equal(queue.getPendingCount(), 0);
   });
 
-  it('fuses queued buy_packs + open_packs_batch barrier into 1 immediate atomic multicall', async () => {
+  it('fuses queued buy_packs + commit_open_packs barrier into 1 immediate atomic multicall', async () => {
     const batches = [];
     const queue = new queueMod.StarknetTxQueue({
       debounceMs: 500,
@@ -412,15 +426,15 @@ describe('2. StarknetTxQueue — Coalescing, barrier fusion, drain-only sync & r
       coalesce: true,
     });
     const p2 = queue.enqueue({
-      id: 'open',
-      label: 'Open 1x',
-      calls: [{ method: 'open_packs_batch', args: [0, 1, 255] }],
+      id: 'commit-open',
+      label: 'Seal 1x',
+      calls: [{ method: 'commit_open_packs', args: [0, 1, 255] }],
       coalesce: false,
     });
     await Promise.all([p1, p2]);
     const elapsed = Date.now() - t0;
 
-    assert.deepEqual(batches, [['buy_packs', 'open_packs_batch']]);
+    assert.deepEqual(batches, [['buy_packs', 'commit_open_packs']]);
     assert.ok(elapsed < 200, `Expected immediate barrier flush, took ${elapsed}ms`);
   });
 
@@ -760,21 +774,226 @@ describe('4. Live read-only AVNU Sepolia Paymaster multicall policy probe', () =
     ]);
     assert.equal(r1.ok, true, 'Expected AVNU to allow [claim_daily_faucet, claim_calendar_day]');
 
-    // 2. Quick Buy & Open 2-call multicall: buy_packs(0, 1) + open_packs_batch(0, 1, 255)
-    // On a fresh 0-INK ephemeral account, simulation reverts at contract level with "Insufficient INK" (policy allowed).
-    const r2 = await probeMulticall('buy+open', [
+    // 2. Quick Buy & Open 2-call multicall (detect pre- vs post-Chunk-2 live deployment)
+    const openEntrypoint = cfgMod.STARKNET_CONFIG.vrfPublicKeyX
+      ? 'commit_open_packs'
+      : 'open_packs_batch';
+    const r2 = await probeMulticall(`buy+${openEntrypoint}`, [
       { contractAddress: contractAddr, entrypoint: 'buy_packs', calldata: ['0', '1'] },
-      { contractAddress: contractAddr, entrypoint: 'open_packs_batch', calldata: ['0', '1', '255'] },
+      { contractAddress: contractAddr, entrypoint: openEntrypoint, calldata: ['0', '1', '255'] },
     ]);
-    assert.equal(r2.ok, true, 'Expected AVNU policy to allow [buy_packs, open_packs_batch]');
+    assert.equal(r2.ok, true, `Expected AVNU policy to allow [buy_packs, ${openEntrypoint}]`);
 
-    // 3. Full 4-call atomic onboarding burst: faucet + cal1 + buy_packs + open_packs_batch
-    const r3 = await probeMulticall('faucet+cal1+buy+open', [
+    // 3. Full 4-call atomic onboarding burst
+    const r3 = await probeMulticall(`faucet+cal1+buy+${openEntrypoint}`, [
       { contractAddress: contractAddr, entrypoint: 'claim_daily_faucet', calldata: [] },
       { contractAddress: contractAddr, entrypoint: 'claim_calendar_day', calldata: ['1'] },
       { contractAddress: contractAddr, entrypoint: 'buy_packs', calldata: ['0', '1'] },
-      { contractAddress: contractAddr, entrypoint: 'open_packs_batch', calldata: ['0', '1', '255'] },
+      { contractAddress: contractAddr, entrypoint: openEntrypoint, calldata: ['0', '1', '255'] },
     ]);
-    assert.equal(r3.ok, true, 'Expected AVNU policy to allow 4-call [faucet, cal1, buy, open]');
+    assert.equal(r3.ok, true, `Expected AVNU policy to allow 4-call [faucet, cal1, buy, ${openEntrypoint}]`);
+  });
+});
+
+describe('5. ECVRF parity (TS <-> Server <-> Cairo pinned vector) & reveal handler', () => {
+  const VEC = {
+    sk: '0x123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdf0',
+    pk_x: '0x55250c2e64771e60858b018ae0d8b98a324e2206bf597c9b3bc98cc0197dfbe',
+    pk_y: '0x64ba606acd0aea10780508b5890d561ec8269498ae667a11d6358cf77d9406d',
+    contract: '0x045f60fab9d6885422ea8944eeca5ece4f13e56394cb168ce8e7001bf29920b9',
+    player: '0x123456',
+    chainId: 'SN_SEPOLIA',
+    payloadHash: '0x5618508bb1f454d857672e72253852e93ca64c0a2d45084c9650b970f76ed80',
+    msgHash: '0x6f6997dd90005f647811ce9a7ac085c568dda132d5b77e71de29d1a67fbab25',
+    h2cCounter: 1,
+    h_x: '0x3577a0f6ec33f5094ab0d07010941c4d500f9cec4aa4183f0d5ac7ba5d99b33',
+    h_y: '0x1f7ded5489a914b4ba51df64052f942af37d4cc246119458de18b1dac3626ae',
+    gamma_x: '0x2e9a530b933c6f4c82e4dbdb8bdd3aeed81e89f1e4f3bedd6a30ac5da67086c',
+    gamma_y: '0x35d9aa4f65441fbb8fa25ae0f382e4aade640f286ceff4c8c788beb04fde4af',
+    c: '0x562abba7f9c1eb04576f49df84e1b107615220feba8a65ff0aa8f43664c7e5e',
+    s: '0x1833bfee35643d41df237c13c19985a29fc8a2209cec1ebd9c3848f7772ec9b',
+    output: '0x107d3df50208a0d4c307df50c2ba76cef35416de441948e97e0393f88c499e8',
+  };
+
+  it('matches pinned Cairo vector bit-for-bit across vrf.ts and server/vrfSigner.mjs', () => {
+    const pkClient = vrfMod.getVrfPublicKey(VEC.sk);
+    const pkServer = vrfServer.getVrfPublicKey(VEC.sk);
+    assert.equal(pkClient.xHex, VEC.pk_x);
+    assert.equal(pkClient.yHex, VEC.pk_y);
+    assert.equal(pkServer.xHex, VEC.pk_x);
+    assert.equal(pkServer.yHex, VEC.pk_y);
+
+    const payloadClient = vrfMod.computePackPayloadHash({ packType: 2, count: 1, bias: 7, baseNonce: 0 });
+    const payloadServer = vrfServer.computePackPayloadHash({ packType: 2, count: 1, bias: 7, baseNonce: 0 });
+    assert.equal('0x' + payloadClient.toString(16), VEC.payloadHash);
+    assert.equal('0x' + payloadServer.toString(16), VEC.payloadHash);
+
+    const msgClient = vrfMod.computeVrfInputHash({
+      contractAddress: VEC.contract,
+      chainId: VEC.chainId,
+      player: VEC.player,
+      kind: 'pack',
+      commitId: 1,
+      commitBlock: 42000,
+      payloadHash: payloadClient,
+    });
+    const msgServer = vrfServer.computeVrfInputHash({
+      contractAddress: VEC.contract,
+      chainId: VEC.chainId,
+      player: VEC.player,
+      kind: 'pack',
+      commitId: 1,
+      commitBlock: 42000,
+      payloadHash: payloadServer,
+    });
+    assert.equal('0x' + msgClient.toString(16), VEC.msgHash);
+    assert.equal('0x' + msgServer.toString(16), VEC.msgHash);
+
+    const hClient = vrfMod.hashToCurve(msgClient);
+    const hServer = vrfServer.hashToCurve(msgServer);
+    assert.equal(hClient.counter, VEC.h2cCounter);
+    assert.equal(hServer.counter, VEC.h2cCounter);
+    assert.equal('0x' + hClient.x.toString(16), VEC.h_x);
+    assert.equal('0x' + hClient.y.toString(16), VEC.h_y);
+    assert.equal('0x' + hServer.x.toString(16), VEC.h_x);
+    assert.equal('0x' + hServer.y.toString(16), VEC.h_y);
+
+    const resClient = vrfMod.proveEcvrf(VEC.sk, msgClient);
+    const resServer = vrfServer.proveEcvrf(VEC.sk, msgServer);
+    assert.deepEqual(resClient.proof, {
+      gamma_x: VEC.gamma_x,
+      gamma_y: VEC.gamma_y,
+      c: VEC.c,
+      s: VEC.s,
+    });
+    assert.deepEqual(resServer.proof, resClient.proof);
+    assert.equal(resClient.output, VEC.output);
+    assert.equal(resServer.output, VEC.output);
+
+    assert.deepEqual(
+      vrfMod.verifyEcvrfProof({ pkX: VEC.pk_x, pkY: VEC.pk_y, msgHash: msgClient, proof: resClient.proof }),
+      { valid: true, output: VEC.output }
+    );
+    assert.deepEqual(
+      vrfServer.verifyEcvrfProof({ pkX: VEC.pk_x, pkY: VEC.pk_y, msgHash: msgServer, proof: resServer.proof }),
+      { valid: true, output: VEC.output }
+    );
+
+    // Tamper checks
+    assert.equal(
+      vrfMod.verifyEcvrfProof({
+        pkX: VEC.pk_x,
+        pkY: VEC.pk_y,
+        msgHash: msgClient,
+        proof: { ...resClient.proof, c: '0x1' },
+      }).valid,
+      false
+    );
+    assert.equal(
+      vrfMod.verifyEcvrfProof({
+        pkX: VEC.pk_x,
+        pkY: VEC.pk_y,
+        msgHash: msgClient,
+        proof: { ...resClient.proof, s: '0x1' },
+      }).valid,
+      false
+    );
+    assert.equal(
+      vrfMod.verifyEcvrfProof({
+        pkX: VEC.pk_x,
+        pkY: VEC.pk_y,
+        msgHash: msgClient,
+        proof: { ...resClient.proof, gamma_x: '0x1', gamma_y: '0x1' },
+      }).valid,
+      false
+    );
+    assert.equal(
+      vrfMod.verifyEcvrfProof({
+        pkX: VEC.pk_x,
+        pkY: VEC.pk_y,
+        msgHash: '0x1234',
+        proof: resClient.proof,
+      }).valid,
+      false
+    );
+
+    // Forge payload hash parity
+    const recipes = [
+      [256, 256, 257],
+      [192, 192, 323],
+    ];
+    assert.equal(
+      vrfMod.computeForgePayloadHash({ baseNonce: '42', recipes }),
+      vrfServer.computeForgePayloadHash({ baseNonce: '42', recipes })
+    );
+  });
+
+  it('handleVrfRevealRequest enforces secret presence, input validation, and active commit check', async () => {
+    const missingKey = await vrfServer.handleVrfRevealRequest({
+      player: VEC.player,
+      kind: 'pack',
+      contractAddress: VEC.contract,
+      rpcUrl: 'https://unused.invalid',
+      secretKey: '',
+    });
+    assert.equal(missingKey.status, 503);
+
+    const badKind = await vrfServer.handleVrfRevealRequest({
+      player: VEC.player,
+      kind: 'lottery',
+      contractAddress: VEC.contract,
+      rpcUrl: 'https://unused.invalid',
+      secretKey: VEC.sk,
+    });
+    assert.equal(badKind.status, 400);
+
+    const mismatch = await vrfServer.handleVrfRevealRequest({
+      player: VEC.player,
+      kind: 'pack',
+      contractAddress: '0x9999',
+      allowedContractAddress: VEC.contract,
+      rpcUrl: 'https://unused.invalid',
+      secretKey: VEC.sk,
+    });
+    assert.equal(mismatch.status, 400);
+
+    const noCommit = await vrfServer.handleVrfRevealRequest({
+      player: VEC.player,
+      kind: 'pack',
+      contractAddress: VEC.contract,
+      allowedContractAddress: VEC.contract,
+      rpcUrl: 'https://unused.invalid',
+      secretKey: VEC.sk,
+      fetchCommit: async () => null,
+    });
+    assert.equal(noCommit.status, 404);
+
+    const packOk = await vrfServer.handleVrfRevealRequest({
+      player: VEC.player,
+      kind: 'pack',
+      contractAddress: VEC.contract,
+      allowedContractAddress: VEC.contract,
+      rpcUrl: 'https://unused.invalid',
+      chainId: VEC.chainId,
+      secretKey: VEC.sk,
+      fetchCommit: async () => ({
+        kind: 'pack',
+        commitId: '1',
+        commitBlock: 42000,
+        packType: 2,
+        count: 1,
+        bias: 7,
+        baseNonce: 0,
+      }),
+    });
+    assert.equal(packOk.status, 200);
+    assert.equal(packOk.body.msgHash, VEC.msgHash);
+    assert.deepEqual(packOk.body.proof, {
+      gamma_x: VEC.gamma_x,
+      gamma_y: VEC.gamma_y,
+      c: VEC.c,
+      s: VEC.s,
+    });
+    assert.equal(packOk.body.output, VEC.output);
   });
 });

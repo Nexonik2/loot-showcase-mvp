@@ -136,8 +136,8 @@ export default function Forge({
 
     const isPureDeterministic =
       validation.valid &&
-      validation.possibleProjects?.length === 1 &&
-      validation.possibleShapes?.length === 1;
+      validation.projectOdds?.length === 1 &&
+      validation.shapeOdds?.length === 1;
 
     setIsForging(true);
     setMintedResults([]);
@@ -154,8 +154,8 @@ export default function Forge({
         const deterministicOutputs: Badge[] = badgeTrios.map((trio, idx) => ({
           id: `opt-forge-${now}-${idx}-${trio[0].id}`,
           tier: validation.targetTier!,
-          projectId: validation.possibleProjects![0],
-          shape: validation.possibleShapes![0],
+          projectId: validation.projectOdds![0].project,
+          shape: validation.shapeOdds![0].shape,
         }));
 
         // Pure Merge is 100% deterministic: queue in background & play crisp 650ms anvil cadence

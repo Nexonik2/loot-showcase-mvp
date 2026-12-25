@@ -150,6 +150,7 @@ export default function PackOpeningStage({
   const resumeQuestToasts = useQuestStore((state) => state.resumeQuestToasts);
 
   const chainMode = useChainStore((state) => state.mode);
+  const vrfStage = useChainStore((state) => state.vrfStage);
   const onchainOpenPacksBatch = useChainStore((state) => state.onchainOpenPacksBatch);
   const onchainQuickBuyAndOpen = useChainStore((state) => state.onchainQuickBuyAndOpen);
   const setPackStageActive = useChainStore((state) => state.setPackStageActive);
@@ -627,9 +628,13 @@ export default function PackOpeningStage({
   const isStepTapping = phase === 'tapping' && openingMode === 'step';
 
   const tapStatusText =
-    isAwaitingChainConfirm && showSlowChainNotice
-      ? 'Sealing roll on Starknet...'
-      : !isStepTapping
+    isAwaitingChainConfirm && vrfStage === 'proving'
+      ? 'Verifying VRF proof...'
+      : isAwaitingChainConfirm && vrfStage === 'revealing'
+        ? 'Revealing badges onchain...'
+        : isAwaitingChainConfirm && (showSlowChainNotice || vrfStage === 'committing')
+          ? 'Sealing roll on Starknet...'
+          : !isStepTapping
         ? isBatch
           ? `Unsealing ${activeBatchCount} packs...`
           : 'Unsealing pack...'

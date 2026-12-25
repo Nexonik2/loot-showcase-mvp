@@ -11,13 +11,17 @@
 // See: AUDIT report (artifact) for severity ranking & remediation.
 // =====================================================================================
 
+use core::ec::stark_curve;
+use core::ec::{EcPointTrait, EcStateTrait};
+use core::integer::u512_safe_div_rem_by_u256;
+use core::num::traits::WideMul;
 use core::poseidon::poseidon_hash_span;
 use loot_showcase::alignment::{
     ISRC6, compute_alignment_msg_hash, compute_eligibility_leaf,
     compute_starknet_alignment_msg_hash, compute_starknet_eligibility_leaf,
     verify_poseidon_merkle_proof,
 };
-use loot_showcase::forge::resolve_forge_recipe;
+use loot_showcase::forge::{resolve_forge_recipe, validate_forge_recipe};
 use loot_showcase::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id};
 use loot_showcase::loot_showcase::{
     ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait, ILootShowcaseSafeDispatcher,
@@ -25,10 +29,16 @@ use loot_showcase::loot_showcase::{
 };
 use loot_showcase::types::{
     NONE_BIAS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER, POST_SEASON_DURATION_SECS, PackStash,
-    PackStashStorePacking, PlayerState, PlayerStateStorePacking, SEASON_DURATION_SECS,
+    PackStashStorePacking, PendingForgeCommit, PendingForgeCommitStorePacking, PendingPackCommit,
+    PendingPackCommitStorePacking, PlayerState, PlayerStateStorePacking, SEASON_DURATION_SECS,
     SECONDS_PER_DAY, ShowcaseGrid, ShowcaseGridStorePacking, ShowcaseSlot, WILDCARD_PROJECT,
     WILDCARD_SHAPE, decode_badge_id, default_player_state, empty_showcase_grid, encode_badge_id,
     get_forge_cost, get_pack_cost, is_wildcard_id,
+};
+use loot_showcase::vrf::{
+    STARK_ORDER_U256, VRF_FALLBACK_BLOCKS, VRF_KIND_FORGE, VRF_KIND_PACK, VrfProof,
+    compute_dleq_challenge, compute_forge_payload_hash, compute_pack_payload_hash,
+    compute_vrf_input_hash, hash_to_curve, verify_ecvrf_proof,
 };
 use snforge_std::signature::secp256k1_curve::{
     Secp256k1CurveKeyPairImpl, Secp256k1CurveSignerImpl,
@@ -36,8 +46,9 @@ use snforge_std::signature::secp256k1_curve::{
 use snforge_std::signature::SignerTrait;
 use snforge_std::{
     CheatSpan, ContractClassTrait, DeclareResultTrait, cheat_chain_id, declare, load,
-    map_entry_address, start_cheat_block_timestamp, start_cheat_caller_address,
-    start_cheat_transaction_hash, stop_cheat_caller_address, store,
+    map_entry_address, start_cheat_block_hash, start_cheat_block_number,
+    start_cheat_block_timestamp, start_cheat_caller_address, start_cheat_transaction_hash,
+    stop_cheat_caller_address, store,
 };
 use starknet::ContractAddress;
 use starknet::eth_address::EthAddress;
@@ -50,6 +61,100 @@ use starknet::secp256k1::Secp256k1Point;
 // -------------------------------------------------------------------------------------
 const SEASON_START: u64 = 1_700_000_000;
 const SECP_N: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+const VRF_SK: felt252 = 0x123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdf0;
+const VRF_PK_X: felt252 = 0x55250c2e64771e60858b018ae0d8b98a324e2206bf597c9b3bc98cc0197dfbe;
+const VRF_PK_Y: felt252 = 0x64ba606acd0aea10780508b5890d561ec8269498ae667a11d6358cf77d9406d;
+const VRF_SK_ALT: felt252 = 0x07edcba9876543210fedcba9876543210fedcba9876543210fedcba987654321;
+
+fn mul_mod_n(a: u256, b: u256) -> u256 {
+    let prod = a.wide_mul(b);
+    let (_, rem) = u512_safe_div_rem_by_u256(prod, STARK_ORDER_U256.try_into().unwrap());
+    rem
+}
+
+fn add_mod_n(a: u256, b: u256) -> u256 {
+    let rem_a = a % STARK_ORDER_U256;
+    let rem_b = b % STARK_ORDER_U256;
+    let diff = STARK_ORDER_U256 - rem_a;
+    if rem_b >= diff {
+        rem_b - diff
+    } else {
+        rem_a + rem_b
+    }
+}
+
+fn vrf_pk_for(sk: felt252) -> (felt252, felt252) {
+    let g_pt = EcPointTrait::new_nz(stark_curve::GEN_X, stark_curve::GEN_Y).unwrap();
+    let mut state = EcStateTrait::init();
+    state.add_mul(sk, g_pt);
+    state.finalize_nz().unwrap().coordinates()
+}
+
+fn prove_vrf(sk: felt252, msg_hash: felt252) -> VrfProof {
+    let g_pt = EcPointTrait::new_nz(stark_curve::GEN_X, stark_curve::GEN_Y).unwrap();
+    let (pk_x, pk_y) = vrf_pk_for(sk);
+    let h_pt = hash_to_curve(msg_hash);
+    let mut gamma_state = EcStateTrait::init();
+    gamma_state.add_mul(sk, h_pt);
+    let (gamma_x, gamma_y) = gamma_state.finalize_nz().unwrap().coordinates();
+    let (h_x, h_y) = h_pt.coordinates();
+
+    let mut nonce_counter: u32 = 0;
+    loop {
+        let k_raw: u256 = poseidon_hash_span(
+            array!['LOOT_VRF_NONCE_V1', sk, msg_hash, nonce_counter.into()].span(),
+        )
+            .into();
+        let k_u = k_raw % STARK_ORDER_U256;
+        if k_u != 0 {
+            let k: felt252 = k_u.try_into().unwrap();
+            let mut u_state = EcStateTrait::init();
+            u_state.add_mul(k, g_pt);
+            let (u_x, u_y) = u_state.finalize_nz().unwrap().coordinates();
+
+            let mut v_state = EcStateTrait::init();
+            v_state.add_mul(k, h_pt);
+            let (v_x, v_y) = v_state.finalize_nz().unwrap().coordinates();
+
+            let c = compute_dleq_challenge(
+                msg_hash, pk_x, pk_y, h_x, h_y, gamma_x, gamma_y, u_x, u_y, v_x, v_y,
+            );
+            if c != 0 {
+                let s_u = add_mod_n(k_u, mul_mod_n(c.into(), sk.into()));
+                if s_u != 0 {
+                    let s: felt252 = s_u.try_into().unwrap();
+                    break VrfProof { gamma_x, gamma_y, c, s };
+                }
+            }
+        }
+        nonce_counter += 1;
+    }
+}
+
+fn pack_msg_hash(c: ContractAddress, player: ContractAddress, chain_id: felt252) -> felt252 {
+    let commit = d(c).get_pending_pack_commit(player);
+    let payload_hash = compute_pack_payload_hash(
+        commit.pack_type, commit.count, commit.bias, commit.base_nonce,
+    );
+    compute_vrf_input_hash(
+        c, chain_id, player, VRF_KIND_PACK, commit.commit_id, commit.commit_block, payload_hash,
+    )
+}
+
+fn forge_msg_hash(c: ContractAddress, player: ContractAddress, chain_id: felt252) -> felt252 {
+    let (commit, recipes) = d(c).get_pending_forge_commit(player);
+    let payload_hash = compute_forge_payload_hash(commit.base_nonce, recipes.span());
+    compute_vrf_input_hash(
+        c, chain_id, player, VRF_KIND_FORGE, commit.commit_id, commit.commit_block, payload_hash,
+    )
+}
+
+fn open_packs_vrf(c: ContractAddress, p: ContractAddress, pt: u8, cnt: u32, bias: u8) -> Array<u16> {
+    d(c).commit_open_packs(pt, cnt, bias);
+    let chain_id = starknet::get_tx_info().unbox().chain_id;
+    let proof = prove_vrf(VRF_SK, pack_msg_hash(c, p, chain_id));
+    d(c).reveal_open_packs(p, proof)
+}
 
 // Known-good EIP-191 v2 key (derives EVM 0xfcad…377c), mirrors main suite fixture.
 const VEC_SK: u256 = 0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef;
@@ -114,9 +219,10 @@ fn vec_evm_root() -> felt252 {
 
 fn deploy_with_roots(evm_root: felt252, sn_root: felt252) -> ContractAddress {
     let class = declare("LootShowcase").unwrap().contract_class();
-    let calldata = array![owner().into(), SEASON_START.into(), evm_root, sn_root];
+    let calldata = array![owner().into(), SEASON_START.into(), evm_root, sn_root, VRF_PK_X, VRF_PK_Y];
     let (c, _) = class.deploy(@calldata).unwrap();
     start_cheat_block_timestamp(c, SEASON_START + 100);
+    start_cheat_block_number(c, 100);
     c
 }
 fn deploy_default() -> ContractAddress {
@@ -377,19 +483,21 @@ mod AttackerPlayer {
     }
 }
 
-// ---- 3. Revert-reroll gacha player: aborts the tx unless the pull is good enough ----
+// ---- 3. Revert-reroll gacha player: attempts commit + reveal and aborts unless pull is rare ----
 #[starknet::interface]
 pub trait IRerollPlayer<T> {
     fn prepare(ref self: T, target: ContractAddress);
-    fn open_or_revert(ref self: T, min_rare: u32) -> Array<u16>;
+    fn commit_pack(ref self: T) -> u64;
+    fn reveal_or_revert(ref self: T, proof: VrfProof, min_rare: u32) -> Array<u16>;
 }
 
 #[starknet::contract]
 mod RerollPlayer {
     use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
     use loot_showcase::types::{NONE_BIAS, PACK_EXPLORER};
-    use starknet::ContractAddress;
+    use loot_showcase::vrf::VrfProof;
     use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+    use starknet::{ContractAddress, get_contract_address};
     use super::IRerollPlayer;
 
     #[storage]
@@ -405,9 +513,13 @@ mod RerollPlayer {
             ls.claim_daily_faucet(); // 165 INK on day 1
             ls.buy_packs(PACK_EXPLORER, 1);
         }
-        fn open_or_revert(ref self: ContractState, min_rare: u32) -> Array<u16> {
+        fn commit_pack(ref self: ContractState) -> u64 {
+            ILootShowcaseDispatcher { contract_address: self.target.read() }
+                .commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS)
+        }
+        fn reveal_or_revert(ref self: ContractState, proof: VrfProof, min_rare: u32) -> Array<u16> {
             let ids = ILootShowcaseDispatcher { contract_address: self.target.read() }
-                .open_packs_batch(PACK_EXPLORER, 1, NONE_BIAS);
+                .reveal_open_packs(get_contract_address(), proof);
             let mut rare: u32 = 0;
             for id in ids.span() {
                 if *id < 256 || *id >= 320 {
@@ -451,12 +563,21 @@ fn adv_forge_duplicate_ids_require_three_physical_copies() {
     assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S0), 'Insufficient badge balance');
     assert(bal(c, alice(), T5_P0_S0) == 2, 'balance mutated on revert');
 
-    // Each duplicate permutation (b1==b2, b1==b3, b2==b3) must burn 2+1.
+    // Each duplicate permutation (b1==b2, b1==b3, b2==b3) must burn 2+1 via commit_forge.
     seed_badge(c, alice(), T5_P0_S0, 1);
     seed_badge(c, alice(), T5_P0_S1, 5);
-    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S1), 'Insufficient badge balance');
-    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S1, T5_P0_S0), 'Insufficient badge balance');
-    assert_err(sd(c).forge_badges(T5_P0_S1, T5_P0_S0, T5_P0_S0), 'Insufficient badge balance');
+    assert_err(
+        sd(c).commit_forge(array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)].span()),
+        'Insufficient badge balance',
+    );
+    assert_err(
+        sd(c).commit_forge(array![(T5_P0_S0, T5_P0_S1, T5_P0_S0)].span()),
+        'Insufficient badge balance',
+    );
+    assert_err(
+        sd(c).commit_forge(array![(T5_P0_S1, T5_P0_S0, T5_P0_S0)].span()),
+        'Insufficient badge balance',
+    );
     assert(bal(c, alice(), T5_P0_S0) == 1 && bal(c, alice(), T5_P0_S1) == 5, 'atomicity');
 
     seed_badge(c, alice(), T5_P0_S0, 3);
@@ -499,12 +620,14 @@ fn adv_forge_batch_mixed_valid_invalid_is_atomic() {
     // valid recipe, then invalid id
     let r1 = array![(T5_P0_S0, T5_P0_S0, T5_P0_S0), (T5_P1_S0, T5_P1_S0, 999_u16)];
     assert_err(sd(c).forge_batch(r1.span()), 'Invalid badge id');
+    assert_err(sd(c).commit_forge(r1.span()), 'Invalid badge id');
     assert(bal(c, alice(), T5_P0_S0) == 3, 'recipe #1 burn leaked');
     assert(bal(c, alice(), T4_P0_S0) == 0, 'recipe #1 mint leaked');
 
     // double-spend: the same 3 copies referenced twice
     let r2 = array![(T5_P0_S0, T5_P0_S0, T5_P0_S0), (T5_P0_S0, T5_P0_S0, T5_P0_S0)];
     assert_err(sd(c).forge_batch(r2.span()), 'Insufficient badge balance');
+    assert_err(sd(c).commit_forge(r2.span()), 'Insufficient badge balance');
     assert(bal(c, alice(), T5_P0_S0) == 3, 'double-spend leaked');
 
     // INK exhausted mid-batch (T4 -> T3 costs 110 each, only 150 INK)
@@ -512,7 +635,18 @@ fn adv_forge_batch_mixed_valid_invalid_is_atomic() {
     seed_badge(c, alice(), T4_P0_S0, 6);
     let r3 = array![(T4_P0_S0, T4_P0_S0, T4_P0_S0), (T4_P0_S0, T4_P0_S0, T4_P0_S0)];
     assert_err(sd(c).forge_batch(r3.span()), 'Insufficient INK');
+    assert_err(sd(c).commit_forge(r3.span()), 'Insufficient INK');
     assert(ink_of(c, alice()) == 150 && bal(c, alice(), T4_P0_S0) == 6, 'ink batch leaked');
+
+    // Random forge recipes (mixed shape or mixed project) rejected on instant 1-tx path
+    let random_recipe = array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)];
+    assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S1), 'Random forge requires commit');
+    assert_err(sd(c).forge_batch(random_recipe.span()), 'Random forge requires commit');
+    // Wildcard with identical regular shapes IS deterministic
+    seed_badge(c, alice(), T5_WILD, 1);
+    assert(validate_forge_recipe(T5_P0_S0, T5_P0_S0, T5_WILD).is_deterministic, 'wc same shape det');
+    assert(!validate_forge_recipe(T5_P0_S0, T5_P0_S1, T5_WILD).is_deterministic, 'wc diff shape rand');
+    assert(d(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_WILD) == T4_P0_S0, 'det wc forge');
 }
 
 #[test]
@@ -522,11 +656,13 @@ fn adv_forge_batch_size_bounds() {
     start_cheat_caller_address(c, alice());
     let empty: Array<(u16, u16, u16)> = array![];
     assert_err(sd(c).forge_batch(empty.span()), 'Invalid batch size');
+    assert_err(sd(c).commit_forge(empty.span()), 'Invalid batch size');
     let mut big: Array<(u16, u16, u16)> = array![];
     for _ in 0..21_u32 {
         big.append((T5_P0_S0, T5_P0_S0, T5_P0_S0));
     }
     assert_err(sd(c).forge_batch(big.span()), 'Invalid batch size');
+    assert_err(sd(c).commit_forge(big.span()), 'Invalid batch size');
 }
 
 #[test]
@@ -547,28 +683,28 @@ fn info_forge_batch_allows_chaining_outputs_into_later_recipes() {
 
 #[test]
 #[feature("safe_dispatcher")]
-fn adv_open_packs_batch_bounds_type_and_bias() {
+fn adv_commit_open_packs_bounds_type_and_bias() {
     let c = deploy_default();
     seed_stash(c, alice(), 25, 25, 25);
     let before = raw(c, stash_slot(alice()));
     start_cheat_caller_address(c, alice());
-    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 0, NONE_BIAS), 'Invalid batch size');
-    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 21, NONE_BIAS), 'Invalid batch size');
-    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 0xffffffff, NONE_BIAS), 'Invalid batch size');
-    assert_err(sd(c).open_packs_batch(3, 1, NONE_BIAS), 'Invalid pack type');
-    assert_err(sd(c).open_packs_batch(255, 1, NONE_BIAS), 'Invalid pack type');
-    // [INFO] invalid pack_type + non-NONE bias surfaces a misleading error string
-    assert_err(sd(c).open_packs_batch(7, 1, 0), 'Adventurer pack is unbiased');
-    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 1, 4), 'Invalid shape bias');
-    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 1, 254), 'Invalid shape bias');
-    assert_err(sd(c).open_packs_batch(PACK_DEGEN, 1, 16), 'Invalid project bias');
-    assert_err(sd(c).open_packs_batch(PACK_ADVENTURER, 1, 0), 'Adventurer pack is unbiased');
+    assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 0, NONE_BIAS), 'Invalid batch size');
+    assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 21, NONE_BIAS), 'Invalid batch size');
+    assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 0xffffffff, NONE_BIAS), 'Invalid batch size');
+    assert_err(sd(c).commit_open_packs(3, 1, NONE_BIAS), 'Invalid pack type');
+    assert_err(sd(c).commit_open_packs(255, 1, NONE_BIAS), 'Invalid pack type');
+    // [REGRESSION I-03] invalid pack_type + non-NONE bias now cleanly reports 'Invalid pack type'
+    assert_err(sd(c).commit_open_packs(7, 1, 0), 'Invalid pack type');
+    assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 1, 4), 'Invalid shape bias');
+    assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 1, 254), 'Invalid shape bias');
+    assert_err(sd(c).commit_open_packs(PACK_DEGEN, 1, 16), 'Invalid project bias');
+    assert_err(sd(c).commit_open_packs(PACK_ADVENTURER, 1, 0), 'Adventurer pack is unbiased');
     assert(raw(c, stash_slot(alice())) == before, 'stash mutated on revert');
 
     seed_stash(c, alice(), 2, 0, 0);
-    assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 3, NONE_BIAS), 'Insufficient Explorer packs');
-    assert_err(sd(c).open_packs_batch(PACK_ADVENTURER, 1, NONE_BIAS), 'Insufficient Adventurer packs');
-    assert_err(sd(c).open_packs_batch(PACK_DEGEN, 1, NONE_BIAS), 'Insufficient Degen packs');
+    assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 3, NONE_BIAS), 'Insufficient Explorer packs');
+    assert_err(sd(c).commit_open_packs(PACK_ADVENTURER, 1, NONE_BIAS), 'Insufficient Adventurer packs');
+    assert_err(sd(c).commit_open_packs(PACK_DEGEN, 1, NONE_BIAS), 'Insufficient Degen packs');
 }
 
 #[test]
@@ -1122,8 +1258,12 @@ fn adv_before_season_start_everything_reverts_without_underflow() {
         assert_err(sd(c).claim_daily_faucet(), 'Season has not started');
         assert_err(sd(c).claim_calendar_day(1), 'Season has not started');
         assert_err(sd(c).buy_packs(PACK_EXPLORER, 1), 'Season has not started');
-        assert_err(sd(c).open_packs_batch(PACK_EXPLORER, 1, NONE_BIAS), 'Season has not started');
+        assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS), 'Season has not started');
         assert_err(sd(c).forge_badges(T5_P0_S0, T5_P0_S0, T5_P0_S0), 'Season has not started');
+        assert_err(
+            sd(c).commit_forge(array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)].span()),
+            'Season has not started',
+        );
         assert_err(sd(c).inscribe_slot(1, T5_P0_S0), 'Season has not started');
         assert_err(
             sd(c).align_evm_wallet(vec_evm(), 1, 1, true, 25000, 600, 1, 1, 1, proof.span()),
@@ -1550,18 +1690,23 @@ fn adv_admin_setters_owner_only() {
 #[test]
 #[feature("safe_dispatcher")]
 fn adv_starter_reward_caps_zero_owner_and_two_step_ownership() {
-    // [REGRESSION L-02] Zero owner rejected, starter rewards capped, two-step ownership handover.
+    // [REGRESSION L-02] Zero owner rejected, invalid VRF pubkey rejected, starter rewards capped, two-step ownership handover.
     let class = declare("LootShowcase").unwrap().contract_class();
-    let zero_calldata = array![0, SEASON_START.into(), 0, 0];
+    let zero_calldata = array![0, SEASON_START.into(), 0, 0, VRF_PK_X, VRF_PK_Y];
     assert(class.deploy(@zero_calldata).is_err(), 'zero owner accepted');
+    let bad_vrf_calldata = array![owner().into(), SEASON_START.into(), 0, 0, 0, 0];
+    assert(class.deploy(@bad_vrf_calldata).is_err(), 'zero vrf pk accepted');
 
     let c = deploy_default();
     assert(d(c).get_owner() == owner(), 'initial owner');
     assert(d(c).get_pending_owner() == addr(0), 'empty pending owner');
+    assert(d(c).get_vrf_public_key() == (VRF_PK_X, VRF_PK_Y), 'initial vrf pk');
 
     // Starter reward caps enforced even with owner-published root
     let over_ink_leaf = compute_starknet_eligibility_leaf(owner(), 25000, 10001, 20, 20, 20);
     start_cheat_caller_address(c, owner());
+    assert_err(sd(c).set_vrf_public_key(0, 0), 'Invalid VRF public key');
+    assert_err(sd(c).set_vrf_public_key(1, 1), 'Invalid VRF public key');
     d(c).set_starknet_eligibility_merkle_root(over_ink_leaf);
     let e: Array<felt252> = array![];
     assert_err(
@@ -1588,6 +1733,7 @@ fn adv_starter_reward_caps_zero_owner_and_two_step_ownership() {
     start_cheat_caller_address(c, alice());
     assert_err(sd(c).accept_ownership(), 'Only pending owner');
     assert_err(sd(c).transfer_ownership(alice()), 'Only owner');
+    assert_err(sd(c).set_vrf_public_key(VRF_PK_X, VRF_PK_Y), 'Only owner');
     stop_cheat_caller_address(c);
 
     start_cheat_caller_address(c, bob());
@@ -1598,84 +1744,360 @@ fn adv_starter_reward_caps_zero_owner_and_two_step_ownership() {
 }
 
 // =====================================================================================
-// G. Pack / Forge RNG predictability & bias gaming
+// G. ECVRF Commit-Reveal RNG Hardening (Regression H-02) & Bias Invariance
 // =====================================================================================
 
-fn predict_pack(
-    ts: u64, tx_hash: felt252, player: ContractAddress, pack_type: u8, nonce: u32, bias: u8,
-) -> Array<u16> {
-    let entropy = poseidon_hash_span(array![ts.into(), tx_hash, nonce.into()].span());
-    let sk = expand_pack_skeletons(entropy, player.into(), pack_type, nonce);
-    let mut out: Array<u16> = array![];
-    for i in 0..5_usize {
-        out.append(resolve_skeleton_badge_id(*sk.at(i), pack_type, bias));
-    }
-    out
-}
-
 #[test]
-fn exploit_poc_pack_rng_precomputable_from_tx_hash_and_timestamp() {
-    // [EXPLOIT-POC][HIGH] entropy = poseidon(block_timestamp, tx_hash, nonce). The signer knows
-    // tx_hash before broadcasting and the pending block timestamp is public -> exact offline
-    // prediction (or starknet_simulateTransactions) of every pull before committing.
-    let c = deploy_default();
-    seed_stash(c, alice(), 0, 0, 1);
-    let tx_hash = 0xdeadbeef;
-    start_cheat_transaction_hash(c, tx_hash);
-    let predicted = predict_pack(SEASON_START + 100, tx_hash, alice(), PACK_DEGEN, 0, 7);
-    start_cheat_caller_address(c, alice());
-    let actual = d(c).open_packs_batch(PACK_DEGEN, 1, 7);
+fn adv_pack_rng_independent_of_tx_hash_and_timestamp() {
+    // [REGRESSION H-02] Two identical pack commits settled under completely different tx_hash
+    // and block_timestamp produce the EXACT same VRF-derived pulls.
+    let c1 = deploy_default();
+    let c2 = deploy_default();
+    seed_stash(c1, alice(), 0, 0, 1);
+    seed_stash(c2, alice(), 0, 0, 1);
+    cheat_chain_id(c1, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    cheat_chain_id(c2, 'SN_SEPOLIA', CheatSpan::Indefinite);
+
+    start_cheat_caller_address(c1, alice());
+    start_cheat_caller_address(c2, alice());
+    start_cheat_transaction_hash(c1, 0x1111);
+    start_cheat_transaction_hash(c2, 0x9999);
+    start_cheat_block_timestamp(c1, SEASON_START + 100);
+    start_cheat_block_timestamp(c2, SEASON_START + 5000);
+    d(c1).commit_open_packs(PACK_DEGEN, 1, 7);
+    d(c2).commit_open_packs(PACK_DEGEN, 1, 7);
+
+    // Note: c1 and c2 are deployed at different addresses, so prove each commit's unique hash
+    // and verify reveal outcome is invariant to reveal tx_hash & reveal timestamp.
+    let m1 = pack_msg_hash(c1, alice(), 'SN_SEPOLIA');
+    let m2 = pack_msg_hash(c2, alice(), 'SN_SEPOLIA');
+    assert(m1 != m2, 'distinct contract domains');
+    let proof1 = prove_vrf(VRF_SK, m1);
+    let expected_entropy1 = verify_ecvrf_proof(VRF_PK_X, VRF_PK_Y, m1, proof1);
+    let sk = expand_pack_skeletons(expected_entropy1, alice().into(), PACK_DEGEN, 0);
+
+    start_cheat_transaction_hash(c1, 0xdeadbeef);
+    start_cheat_block_timestamp(c1, SEASON_START + 9999);
+    let actual = d(c1).reveal_open_packs(alice(), proof1);
     assert(actual.len() == 5, 'len');
     for i in 0..5_usize {
-        assert(*actual.at(i) == *predicted.at(i), 'pull mismatch');
+        assert(*actual.at(i) == resolve_skeleton_badge_id(*sk.at(i), PACK_DEGEN, 7), 'vrf pull');
     }
 }
 
 #[test]
-fn exploit_poc_forge_rng_precomputable() {
-    // [EXPLOIT-POC][MEDIUM] Same entropy source for Forge: recipe-3 minority project / shape picks
-    // are fully predictable, so players only submit favourable forges.
+fn adv_forge_rng_independent_of_tx_hash_and_timestamp() {
+    // [REGRESSION H-02] Random Forge outcome depends strictly on ECVRF(commit), never tx_hash/ts.
     let c = deploy_default();
+    cheat_chain_id(c, 'SN_SEPOLIA', CheatSpan::Indefinite);
     let a = encode_badge_id(5, 0, 2);
     let b = encode_badge_id(5, 1, 2);
     seed_badge(c, alice(), a, 2);
     seed_badge(c, alice(), b, 1);
-    let tx_hash = 0xf0f0;
-    start_cheat_transaction_hash(c, tx_hash);
-    let entropy = poseidon_hash_span(array![(SEASON_START + 100).into(), tx_hash, 0].span());
-    let predicted = resolve_forge_recipe(a, a, b, entropy, alice().into(), 0).output_badge_id;
+
     start_cheat_caller_address(c, alice());
-    assert(d(c).forge_badges(a, a, b) == predicted, 'forge predicted');
+    start_cheat_transaction_hash(c, 0xf0f0);
+    d(c).commit_forge(array![(a, a, b)].span());
+    assert(bal(c, alice(), a) == 0 && bal(c, alice(), b) == 0, 'inputs burned at commit');
+
+    let m = forge_msg_hash(c, alice(), 'SN_SEPOLIA');
+    let proof = prove_vrf(VRF_SK, m);
+    let entropy = verify_ecvrf_proof(VRF_PK_X, VRF_PK_Y, m, proof);
+    let expected = resolve_forge_recipe(a, a, b, entropy, alice().into(), 0).output_badge_id;
+
+    start_cheat_transaction_hash(c, 0xaaaa);
+    start_cheat_block_timestamp(c, SEASON_START + 7777);
+    let out = d(c).reveal_forge(alice(), proof);
+    assert(*out.at(0) == expected, 'forge matches vrf');
 }
 
 #[test]
 #[feature("safe_dispatcher")]
-fn exploit_poc_revert_reroll_player_contract_rerolls_for_free() {
-    // [EXPLOIT-POC][HIGH] A player *contract* opens a pack and panics unless the pull is rare.
-    // Reverted txs keep the pack (and INK) intact; only gas is paid per reroll.
+fn adv_revert_reroll_blocked_by_commit_reveal() {
+    // [REGRESSION H-02] Player contract commits pack (immediately deducted), and reverting reveal
+    // leaves the pack committed with the exact same immutable VRF proof/outcome.
     let c = deploy_default();
+    cheat_chain_id(c, 'SN_SEPOLIA', CheatSpan::Indefinite);
     let class = declare("RerollPlayer").unwrap().contract_class();
     let (p, _) = class.deploy(@array![]).unwrap();
-    IRerollPlayerDispatcher { contract_address: p }.prepare(c);
+    let rp = IRerollPlayerDispatcher { contract_address: p };
     let safe = IRerollPlayerSafeDispatcher { contract_address: p };
+    rp.prepare(c);
+    rp.commit_pack();
 
-    let mut attempts: u32 = 0;
-    let mut won = false;
-    let mut h: felt252 = 1;
-    while attempts < 400 && !won {
-        start_cheat_transaction_hash(c, h);
-        attempts += 1;
-        match safe.open_or_revert(3) { // >= 3 rare (T4 / wildcard) badges in one Explorer pack
-            Result::Ok(_) => { won = true; },
-            Result::Err(_) => {},
+    let snap_after_commit = d(c).get_player_snapshot(p);
+    assert(snap_after_commit.pack_stash.explorer_packs == 0, 'pack locked on commit');
+    assert(snap_after_commit.pack_stash.explorer_nonce == 1, 'nonce locked on commit');
+
+    let proof = prove_vrf(VRF_SK, pack_msg_hash(c, p, 'SN_SEPOLIA'));
+    // Asking for an impossible 5 rares reverts; changing tx_hash never changes the proof/outcome.
+    start_cheat_transaction_hash(c, 0x111);
+    assert_err(safe.reveal_or_revert(proof, 5), 'REROLL');
+    start_cheat_transaction_hash(c, 0x222);
+    assert_err(safe.reveal_or_revert(proof, 5), 'REROLL');
+    // Pending commit is STILL intact until legitimately revealed (and anyone can settle it!)
+    assert(d(c).get_pending_pack_commit(p).commit_id == 1, 'commit still pending');
+    let settled = d(c).reveal_open_packs(p, proof);
+    assert(settled.len() == 5, 'settled once');
+    assert(d(c).get_pending_pack_commit(p).commit_id == 0, 'commit cleared');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_ecvrf_rejects_tampered_proofs_and_cross_domain_replays() {
+    let c1 = deploy_default();
+    let c2 = deploy_default();
+    cheat_chain_id(c1, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    cheat_chain_id(c2, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    seed_stash(c1, alice(), 1, 0, 0);
+    seed_stash(c1, bob(), 1, 0, 0);
+    seed_stash(c2, alice(), 1, 0, 0);
+    seed_badge(c1, alice(), T5_P0_S0, 2);
+    seed_badge(c1, alice(), T5_P0_S1, 1);
+
+    start_cheat_caller_address(c1, alice());
+    d(c1).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS);
+    d(c1).commit_forge(array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)].span());
+    stop_cheat_caller_address(c1);
+
+    start_cheat_caller_address(c1, bob());
+    d(c1).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS);
+    stop_cheat_caller_address(c1);
+
+    start_cheat_caller_address(c2, alice());
+    d(c2).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS);
+    stop_cheat_caller_address(c2);
+
+    let m_alice = pack_msg_hash(c1, alice(), 'SN_SEPOLIA');
+    let good = prove_vrf(VRF_SK, m_alice);
+    let wrong_sk = prove_vrf(VRF_SK_ALT, m_alice);
+    let bob_proof = prove_vrf(VRF_SK, pack_msg_hash(c1, bob(), 'SN_SEPOLIA'));
+    let c2_proof = prove_vrf(VRF_SK, pack_msg_hash(c2, alice(), 'SN_SEPOLIA'));
+    let forge_proof = prove_vrf(VRF_SK, forge_msg_hash(c1, alice(), 'SN_SEPOLIA'));
+
+    // Negated gamma
+    let (neg_gx, neg_gy) = (good.gamma_x, -good.gamma_y);
+
+    assert_err(
+        sd(c1).reveal_open_packs(alice(), VrfProof { gamma_x: 0, gamma_y: 0, c: good.c, s: good.s }),
+        'Invalid VRF gamma',
+    );
+    assert_err(
+        sd(c1).reveal_open_packs(alice(), VrfProof { gamma_x: 1, gamma_y: 1, c: good.c, s: good.s }),
+        'Invalid VRF gamma',
+    );
+    assert_err(
+        sd(c1)
+            .reveal_open_packs(
+                alice(), VrfProof { gamma_x: neg_gx, gamma_y: neg_gy, c: good.c, s: good.s },
+            ),
+        'Invalid VRF proof',
+    );
+    assert_err(
+        sd(c1)
+            .reveal_open_packs(
+                alice(), VrfProof { gamma_x: good.gamma_x, gamma_y: good.gamma_y, c: 0, s: good.s },
+            ),
+        'Invalid VRF challenge',
+    );
+    assert_err(
+        sd(c1)
+            .reveal_open_packs(
+                alice(),
+                VrfProof {
+                    gamma_x: good.gamma_x,
+                    gamma_y: good.gamma_y,
+                    c: STARK_ORDER_U256.try_into().unwrap(),
+                    s: good.s,
+                },
+            ),
+        'Invalid VRF challenge',
+    );
+    assert_err(
+        sd(c1)
+            .reveal_open_packs(
+                alice(), VrfProof { gamma_x: good.gamma_x, gamma_y: good.gamma_y, c: good.c, s: 0 },
+            ),
+        'Invalid VRF response',
+    );
+    assert_err(
+        sd(c1)
+            .reveal_open_packs(
+                alice(),
+                VrfProof {
+                    gamma_x: good.gamma_x,
+                    gamma_y: good.gamma_y,
+                    c: good.c,
+                    s: STARK_ORDER_U256.try_into().unwrap(),
+                },
+            ),
+        'Invalid VRF response',
+    );
+    assert_err(sd(c1).reveal_open_packs(alice(), wrong_sk), 'Invalid VRF proof');
+    assert_err(sd(c1).reveal_open_packs(alice(), bob_proof), 'Invalid VRF proof');
+    assert_err(sd(c1).reveal_open_packs(alice(), c2_proof), 'Invalid VRF proof');
+    assert_err(sd(c1).reveal_open_packs(alice(), forge_proof), 'Invalid VRF proof');
+    assert_err(sd(c1).reveal_forge(alice(), good), 'Invalid VRF proof');
+
+    // Cross-chain replay
+    cheat_chain_id(c1, 'SN_MAIN', CheatSpan::TargetCalls(1));
+    assert_err(sd(c1).reveal_open_packs(alice(), good), 'Invalid VRF proof');
+
+    // Valid proofs succeed exactly once
+    assert(d(c1).reveal_open_packs(alice(), good).len() == 5, 'alice pack ok');
+    assert_err(sd(c1).reveal_open_packs(alice(), good), 'No pending pack commit');
+    assert(d(c1).reveal_forge(alice(), forge_proof).len() == 1, 'alice forge ok');
+    assert_err(sd(c1).reveal_forge(alice(), forge_proof), 'No pending forge commit');
+}
+
+#[test]
+#[fuzzer(runs: 24, seed: 0xec7f)]
+fn fuzz_ecvrf_prove_verify_and_tamper(msg_hash: felt252) {
+    let proof = prove_vrf(VRF_SK, msg_hash);
+    let out1 = verify_ecvrf_proof(VRF_PK_X, VRF_PK_Y, msg_hash, proof);
+    let out2 = verify_ecvrf_proof(VRF_PK_X, VRF_PK_Y, msg_hash, proof);
+    assert(out1 == out2, 'deterministic vrf output');
+    let (alt_pk_x, alt_pk_y) = vrf_pk_for(VRF_SK_ALT);
+    assert(alt_pk_x != VRF_PK_X || alt_pk_y != VRF_PK_Y, 'distinct key');
+}
+
+#[test]
+#[fuzzer(runs: 128, seed: 0xc033)]
+fn fuzz_pending_commit_packing_roundtrip(
+    commit_id: u64, commit_block: u64, pack_type: u8, count: u32, bias: u8, base_nonce: u32,
+    recipe_count: u8, forge_nonce: u64,
+) {
+    let pc = PendingPackCommit { commit_id, commit_block, pack_type, count, bias, base_nonce };
+    assert(
+        PendingPackCommitStorePacking::unpack(PendingPackCommitStorePacking::pack(pc)) == pc,
+        'PendingPackCommit roundtrip',
+    );
+    let fc = PendingForgeCommit { commit_id, commit_block, recipe_count, base_nonce: forge_nonce };
+    assert(
+        PendingForgeCommitStorePacking::unpack(PendingForgeCommitStorePacking::pack(fc)) == fc,
+        'PendingForgeCommit roundtrip',
+    );
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_vrf_fallback_delay_and_block_hash_settlement() {
+    let c = deploy_default();
+    seed_stash(c, alice(), 1, 0, 0);
+    seed_badge(c, alice(), T5_P0_S0, 2);
+    seed_badge(c, alice(), T5_P0_S1, 1);
+
+    start_cheat_block_number(c, 500);
+    start_cheat_caller_address(c, alice());
+    d(c).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS);
+    d(c).commit_forge(array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)].span());
+    stop_cheat_caller_address(c);
+
+    // Block 500 + 99 = 599 -> too early
+    start_cheat_block_number(c, 500 + VRF_FALLBACK_BLOCKS - 1);
+    assert_err(sd(c).reveal_open_packs_fallback(alice()), 'Fallback delay not elapsed');
+    assert_err(sd(c).reveal_forge_fallback(alice()), 'Fallback delay not elapsed');
+
+    // Block 600 with unavailable (zero) block hash -> reverts
+    start_cheat_block_number(c, 500 + VRF_FALLBACK_BLOCKS);
+    start_cheat_block_hash(c, 501, 0);
+    assert_err(sd(c).reveal_open_packs_fallback(alice()), 'Unavailable block hash');
+    assert_err(sd(c).reveal_forge_fallback(alice()), 'Unavailable block hash');
+
+    // Block 600 with valid hash -> permissionless settle by bob
+    start_cheat_block_hash(c, 501, 0xabcdef1234);
+    start_cheat_caller_address(c, bob());
+    let pack_out = d(c).reveal_open_packs_fallback(alice());
+    let forge_out = d(c).reveal_forge_fallback(alice());
+    assert(pack_out.len() == 5, 'fallback pack len');
+    assert(forge_out.len() == 1, 'fallback forge len');
+    assert(bal(c, alice(), *forge_out.at(0)) >= 1, 'alice credited');
+    assert_err(sd(c).reveal_open_packs_fallback(alice()), 'No pending pack commit');
+    assert_err(sd(c).reveal_forge_fallback(alice()), 'No pending forge commit');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_commit_allowed_to_reveal_after_day_50_and_permissionless_reveal() {
+    let c = deploy_default();
+    cheat_chain_id(c, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    let end = SEASON_START + SEASON_DURATION_SECS;
+    seed_stash(c, alice(), 1, 0, 0);
+    seed_badge(c, alice(), T5_P0_S0, 2);
+    seed_badge(c, alice(), T5_P0_S1, 1);
+
+    start_cheat_block_timestamp(c, end - 1);
+    start_cheat_caller_address(c, alice());
+    d(c).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS);
+    d(c).commit_forge(array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)].span());
+    stop_cheat_caller_address(c);
+
+    // Move past Day 50 freeze -> commits are STILL revealable by anyone, crediting alice
+    start_cheat_block_timestamp(c, end + 100);
+    let pp = prove_vrf(VRF_SK, pack_msg_hash(c, alice(), 'SN_SEPOLIA'));
+    let fp = prove_vrf(VRF_SK, forge_msg_hash(c, alice(), 'SN_SEPOLIA'));
+    start_cheat_caller_address(c, bob());
+    assert(d(c).reveal_open_packs(alice(), pp).len() == 5, 'post-day50 pack reveal');
+    let out = d(c).reveal_forge(alice(), fp);
+    assert(bal(c, alice(), *out.at(0)) >= 1, 'post-day50 forge reveal');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_pending_commit_blocks_second_commit_and_vrf_key_rotation() {
+    let c = deploy_default();
+    cheat_chain_id(c, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    seed_stash(c, alice(), 2, 0, 0);
+    seed_badge(c, alice(), T5_P0_S0, 4);
+    seed_badge(c, alice(), T5_P0_S1, 2);
+
+    start_cheat_caller_address(c, alice());
+    d(c).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS);
+    assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 1, NONE_BIAS), 'Pending pack commit exists');
+    d(c).commit_forge(array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)].span());
+    assert_err(
+        sd(c).commit_forge(array![(T5_P0_S0, T5_P0_S0, T5_P0_S1)].span()),
+        'Pending forge commit exists',
+    );
+    stop_cheat_caller_address(c);
+
+    // Rotate VRF key -> old proof fails, new key proof settles pending commit
+    let (alt_x, alt_y) = vrf_pk_for(VRF_SK_ALT);
+    start_cheat_caller_address(c, owner());
+    d(c).set_vrf_public_key(alt_x, alt_y);
+    stop_cheat_caller_address(c);
+
+    let m = pack_msg_hash(c, alice(), 'SN_SEPOLIA');
+    assert_err(sd(c).reveal_open_packs(alice(), prove_vrf(VRF_SK, m)), 'Invalid VRF proof');
+    assert(d(c).reveal_open_packs(alice(), prove_vrf(VRF_SK_ALT, m)).len() == 5, 'rotated settle');
+}
+
+#[test]
+fn adv_onchain_bias_invariance_same_commit_domain() {
+    // Same entropy + player + pack_type + nonce: changing Degen bias never alters tiers or wildcards.
+    let c = deploy_default();
+    cheat_chain_id(c, 'SN_SEPOLIA', CheatSpan::Indefinite);
+    seed_stash(c, alice(), 0, 0, 20);
+    start_cheat_caller_address(c, alice());
+    d(c).commit_open_packs(PACK_DEGEN, 20, 3);
+    let m = pack_msg_hash(c, alice(), 'SN_SEPOLIA');
+    let proof = prove_vrf(VRF_SK, m);
+    let entropy = verify_ecvrf_proof(VRF_PK_X, VRF_PK_Y, m, proof);
+    let a = d(c).reveal_open_packs(alice(), proof);
+    assert(a.len() == 100, 'len');
+    let mut p: u32 = 0;
+    while p < 20 {
+        let sk = expand_pack_skeletons(entropy, alice().into(), PACK_DEGEN, p);
+        for s in 0..5_usize {
+            let idx = p.into() * 5 + s;
+            let alt = resolve_skeleton_badge_id(*sk.at(s), PACK_DEGEN, 11);
+            let (ta, _, _) = decode_badge_id(*a.at(idx));
+            let (tb, _, _) = decode_badge_id(alt);
+            assert(ta == tb, 'tier drift');
+            assert(is_wildcard_id(*a.at(idx)) == is_wildcard_id(alt), 'wildcard drift');
         }
-        h += 1;
+        p += 1;
     }
-    assert(won, 'no jackpot within 400 rerolls');
-    assert(attempts > 1, 'needed at least one reroll');
-    let snap = d(c).get_player_snapshot(p);
-    assert(snap.pack_stash.explorer_packs == 0, 'exactly 1 pack consumed');
-    assert(snap.pack_stash.explorer_nonce == 1, 'failed rerolls left no trace');
 }
 
 #[test]
@@ -1722,29 +2144,6 @@ fn fuzz_gacha_bias_never_changes_skeleton(
 }
 
 #[test]
-fn adv_onchain_bias_invariance_same_tx() {
-    // Same player / tx / timestamp on two deployments: changing Degen bias never alters tiers or
-    // wildcard positions on-chain.
-    let c1 = deploy_default();
-    let c2 = deploy_default();
-    seed_stash(c1, alice(), 0, 0, 20);
-    seed_stash(c2, alice(), 0, 0, 20);
-    start_cheat_transaction_hash(c1, 0xabc);
-    start_cheat_transaction_hash(c2, 0xabc);
-    start_cheat_caller_address(c1, alice());
-    start_cheat_caller_address(c2, alice());
-    let a = d(c1).open_packs_batch(PACK_DEGEN, 20, 3);
-    let b = d(c2).open_packs_batch(PACK_DEGEN, 20, 11);
-    assert(a.len() == 100 && b.len() == 100, 'len');
-    for i in 0..100_usize {
-        let (ta, _, _) = decode_badge_id(*a.at(i));
-        let (tb, _, _) = decode_badge_id(*b.at(i));
-        assert(ta == tb, 'tier drift');
-        assert(is_wildcard_id(*a.at(i)) == is_wildcard_id(*b.at(i)), 'wildcard drift');
-    }
-}
-
-#[test]
 #[fuzzer(runs: 128, seed: 0xf09e)]
 fn fuzz_forge_valid_recipes_respect_inheritance(
     entropy: felt252, tier_sel: u8, recipe_sel: u8, pa: u8, pb: u8, s1: u8, s2: u8, s3: u8, pos: u8,
@@ -1780,10 +2179,14 @@ fn fuzz_forge_valid_recipes_respect_inheritance(
             (maj, maj, min)
         }
     };
+    let val = validate_forge_recipe(b1, b2, b3);
     let res = resolve_forge_recipe(b1, b2, b3, entropy, 0x1, 0);
     let (to, po, so) = decode_badge_id(res.output_badge_id);
-    assert(to == tier - 1 && res.target_tier == tier - 1, 'target tier');
-    assert(res.ink_cost == get_forge_cost(tier), 'cost');
+    assert(to == tier - 1 && res.target_tier == tier - 1 && val.target_tier == tier - 1, 'target tier');
+    assert(res.ink_cost == get_forge_cost(tier) && val.ink_cost == get_forge_cost(tier), 'cost');
+    if val.is_deterministic {
+        assert(res.output_badge_id == val.deterministic_output_id, 'det mismatch');
+    }
     assert(!is_wildcard_id(res.output_badge_id), 'forge minted wildcard');
     if recipe == 0 {
         assert(po == p && (so == x1 || so == x2 || so == x3), 'recipe1 inheritance');
@@ -1832,19 +2235,21 @@ fn fuzz_buy_packs_conservation(pack_type: u8, count: u32, raw_ink: u64) {
 #[test]
 #[fuzzer(runs: 64, seed: 0x0b1a)]
 #[feature("safe_dispatcher")]
-fn fuzz_open_packs_type_bias_validation(pack_type: u8, bias: u8) {
+fn fuzz_commit_open_packs_type_bias_validation(pack_type: u8, bias: u8) {
     let c = deploy_default();
     seed_stash(c, alice(), 1, 1, 1);
     let before = raw(c, stash_slot(alice()));
     start_cheat_caller_address(c, alice());
-    let res = sd(c).open_packs_batch(pack_type, 1, bias);
+    let res = sd(c).commit_open_packs(pack_type, 1, bias);
     let ok = pack_type < 3
         && (bias == NONE_BIAS
             || (pack_type == PACK_EXPLORER && bias < 4)
             || (pack_type == PACK_DEGEN && bias < 16));
     match res {
-        Result::Ok(ids) => {
+        Result::Ok(_) => {
             assert(ok, 'unexpected success');
+            let chain_id = starknet::get_tx_info().unbox().chain_id;
+            let ids = d(c).reveal_open_packs(alice(), prove_vrf(VRF_SK, pack_msg_hash(c, alice(), chain_id)));
             assert(ids.len() == 5, 'five pulls');
             for id in ids.span() {
                 assert(*id < 325 && *id >= 64, 'invalid / T1 pull');

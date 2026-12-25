@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { RpcProvider, hash, json } from 'starknet';
+import { getVrfPublicKey } from '../server/vrfSigner.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -120,13 +121,29 @@ async function main() {
     console.log(declareOut.trim());
   }
 
-  // 4. Deploy contract with (owner, season_start_timestamp, eligibility_merkle_root, starknet_eligibility_merkle_root)
+  // 4. Resolve VRF public key (derived from server-side VRF_SIGNER_PRIVATE_KEY or explicit public coords)
+  let vrfPkX = process.env.VRF_PUBLIC_KEY_X?.trim() || '';
+  let vrfPkY = process.env.VRF_PUBLIC_KEY_Y?.trim() || '';
+  if (!vrfPkX || !vrfPkY) {
+    const vrfSk = process.env.VRF_SIGNER_PRIVATE_KEY?.trim() || '';
+    if (!vrfSk) {
+      throw new Error(
+        'Missing VRF public key. Set VRF_SIGNER_PRIVATE_KEY (or VRF_PUBLIC_KEY_X and VRF_PUBLIC_KEY_Y) in your environment before deploying.\n' +
+          'Example key generation: node -e "const { ec } = require(\'starknet\'); console.log(\'0x\' + Buffer.from(ec.starkCurve.utils.randomPrivateKey()).toString(\'hex\'))"'
+      );
+    }
+    const derived = getVrfPublicKey(vrfSk);
+    vrfPkX = derived.xHex;
+    vrfPkY = derived.yHex;
+  }
+
+  // 5. Deploy contract with (owner, season_start_timestamp, evm_root, starknet_root, vrf_pk_x, vrf_pk_y)
   const seasonStartTimestamp = Math.floor(Date.now() / 1000) - 60;
   const merkleRoot = merkle.root;
   const starknetMerkleRoot = snMerkle.root || '0x0';
 
   console.log(
-    `Deploying LootShowcase (seasonStart=${seasonStartTimestamp}, evmRoot=${merkleRoot}, snRoot=${starknetMerkleRoot})...`
+    `Deploying LootShowcase (seasonStart=${seasonStartTimestamp}, evmRoot=${merkleRoot}, snRoot=${starknetMerkleRoot}, vrfPkX=${vrfPkX})...`
   );
   const deployOut = runCmd(
     'sncast',
@@ -145,6 +162,8 @@ async function main() {
       String(seasonStartTimestamp),
       merkleRoot,
       starknetMerkleRoot,
+      vrfPkX,
+      vrfPkY,
     ],
     CONTRACTS_DIR
   );
@@ -181,6 +200,8 @@ async function main() {
     seasonStartTimestamp,
     eligibilityMerkleRoot: merkleRoot,
     starknetEligibilityMerkleRoot: starknetMerkleRoot,
+    vrfPublicKeyX: vrfPkX,
+    vrfPublicKeyY: vrfPkY,
     deployedAt: new Date().toISOString(),
   };
 

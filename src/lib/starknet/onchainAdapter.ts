@@ -39,6 +39,7 @@ import {
 } from './badgeCodec';
 import type { EligibilityEntry, ParsedEvmSignature } from './evmSessionWallet';
 import type { StarknetEligibilityEntry } from './starknetWallet';
+import type { PendingForgeCommit, PendingPackCommit, VrfProof } from './vrf';
 
 export interface OnchainHydrationPayload {
   inkBalance: number;
@@ -58,6 +59,8 @@ export interface OnchainHydrationPayload {
   traits: { shiny?: boolean };
   slots: Record<number, Badge | null>;
   badges: Record<string, Badge>;
+  pendingPackCommit: PendingPackCommit | null;
+  pendingForgeCommit: PendingForgeCommit | null;
 }
 
 export interface SessionAccountStatus {
@@ -420,6 +423,65 @@ export async function parseForgedBadgesFromReceipt(
     'BadgeForged'
   );
   return parseForgedBadgesFromEvents(events, txHash);
+}
+
+export async function parsePackCommitFromReceipt(
+  provider: RpcProvider,
+  contract: Contract,
+  receipt: GetTransactionReceiptResponse,
+  txHash: string
+): Promise<PendingPackCommit | null> {
+  const events = await findParsedEventsWithRetry(
+    provider,
+    contract,
+    txHash,
+    receipt,
+    'PackOpenCommitted'
+  );
+  const evt = events[0];
+  if (!evt) return null;
+  const commitId = String(BigInt(String(evt.commit_id ?? 0)));
+  if (commitId === '0') return null;
+  return {
+    commitId,
+    commitBlock: Number(evt.commit_block ?? 0),
+    packType: Number(evt.pack_type ?? 0),
+    count: Number(evt.count ?? 0),
+    bias: Number(evt.bias ?? 255),
+    baseNonce: Number(evt.base_nonce ?? 0),
+  };
+}
+
+export async function parseForgeCommitFromReceipt(
+  provider: RpcProvider,
+  contract: Contract,
+  receipt: GetTransactionReceiptResponse,
+  txHash: string,
+  recipes: ReadonlyArray<readonly [number, number, number]>
+): Promise<PendingForgeCommit | null> {
+  const events = await findParsedEventsWithRetry(
+    provider,
+    contract,
+    txHash,
+    receipt,
+    'ForgeCommitted'
+  );
+  const evt = events[0];
+  if (!evt) return null;
+  const commitId = String(BigInt(String(evt.commit_id ?? 0)));
+  if (commitId === '0') return null;
+  return {
+    commitId,
+    commitBlock: Number(evt.commit_block ?? 0),
+    recipeCount: Number(evt.recipe_count ?? recipes.length),
+    baseNonce: String(BigInt(String(evt.base_nonce ?? 0))),
+    recipes: recipes.map(([b1, b2, b3]) => [b1, b2, b3]),
+  };
+}
+
+export async function fetchCurrentBlockNumber(): Promise<number> {
+  const provider = getRpcProvider();
+  return provider.getBlockNumber();
 }
 
 function isContractNotFoundError(err: unknown): boolean {
@@ -792,6 +854,85 @@ export async function fetchOnchainPlayerData(
   const evmAligned = Boolean(snap.state.aligned);
   const starknetAligned = Boolean(snap.state.starknet_aligned);
 
+  let pendingPackCommit: PendingPackCommit | null = null;
+  let pendingForgeCommit: PendingForgeCommit | null = null;
+  try {
+    const [rawPack, rawForge] = await Promise.all([
+      contract.call('get_pending_pack_commit', [starknetAddress], {
+        blockIdentifier: BlockTag.PRE_CONFIRMED,
+      }),
+      contract.call('get_pending_forge_commit', [starknetAddress], {
+        blockIdentifier: BlockTag.PRE_CONFIRMED,
+      }),
+    ]);
+    const pObj = rawPack as unknown as {
+      commit_id?: bigint | number;
+      commit_block?: bigint | number;
+      pack_type?: bigint | number;
+      count?: bigint | number;
+      bias?: bigint | number;
+      base_nonce?: bigint | number;
+    };
+    if (pObj && BigInt(pObj.commit_id ?? 0) > 0n) {
+      pendingPackCommit = {
+        commitId: String(BigInt(pObj.commit_id ?? 0)),
+        commitBlock: Number(pObj.commit_block ?? 0),
+        packType: Number(pObj.pack_type ?? 0),
+        count: Number(pObj.count ?? 0),
+        bias: Number(pObj.bias ?? 255),
+        baseNonce: Number(pObj.base_nonce ?? 0),
+      };
+    }
+
+    const fTuple = rawForge as unknown as
+      | [
+          {
+            commit_id?: bigint | number;
+            commit_block?: bigint | number;
+            recipe_count?: bigint | number;
+            base_nonce?: bigint | number;
+          },
+          Array<unknown>,
+        ]
+      | {
+          0?: {
+            commit_id?: bigint | number;
+            commit_block?: bigint | number;
+            recipe_count?: bigint | number;
+            base_nonce?: bigint | number;
+          };
+          1?: Array<unknown>;
+        };
+    const fObj = Array.isArray(fTuple) ? fTuple[0] : fTuple?.[0];
+    const fRecipesRaw = Array.isArray(fTuple) ? fTuple[1] : fTuple?.[1];
+    if (fObj && BigInt(fObj.commit_id ?? 0) > 0n) {
+      const recipes: Array<[number, number, number]> = [];
+      if (Array.isArray(fRecipesRaw)) {
+        for (const r of fRecipesRaw) {
+          if (Array.isArray(r)) {
+            recipes.push([Number(r[0]), Number(r[1]), Number(r[2])]);
+          } else if (r && typeof r === 'object') {
+            const rec = r as Record<string, unknown>;
+            recipes.push([
+              Number(rec['0'] ?? 0),
+              Number(rec['1'] ?? 0),
+              Number(rec['2'] ?? 0),
+            ]);
+          }
+        }
+      }
+      pendingForgeCommit = {
+        commitId: String(BigInt(fObj.commit_id ?? 0)),
+        commitBlock: Number(fObj.commit_block ?? 0),
+        recipeCount: Number(fObj.recipe_count ?? recipes.length),
+        baseNonce: String(BigInt(fObj.base_nonce ?? 0)),
+        recipes,
+      };
+    }
+  } catch {
+    // Contract predates Chunk 2 commit-reveal endpoints; keep null until redeployed.
+  }
+
   return {
     inkBalance: Number(snap.state.ink_balance ?? 0),
     currentDay,
@@ -816,6 +957,8 @@ export async function fetchOnchainPlayerData(
     },
     slots: unpackShowcaseSlots(snap.showcase),
     badges: expandBalancesToBadgeRecord(normalizedBalances),
+    pendingPackCommit,
+    pendingForgeCommit,
   };
 }
 
@@ -888,19 +1031,35 @@ export function buildBuyPacksCall(packType: PackType, count: number): ContractCa
   return { method: 'buy_packs', args: [packTypeToUint8(packType), count] };
 }
 
-export function buildOpenPacksBatchCall(
+export function buildCommitOpenPacksCall(
   packType: PackType,
   count: number,
   affiliation?: { shape?: BadgeShape; projectId?: string }
 ): ContractCallSpec {
   return {
-    method: 'open_packs_batch',
+    method: 'commit_open_packs',
     args: [packTypeToUint8(packType), count, biasToUint8(packType, affiliation)],
   };
 }
 
-export function buildForgeBatchCall(trios: ReadonlyArray<ReadonlyArray<Badge>>): ContractCallSpec {
-  const encodedTrios = trios.map((trio) => {
+export function buildRevealOpenPacksCall(player: string, proof: VrfProof): ContractCallSpec {
+  return {
+    method: 'reveal_open_packs',
+    args: [player, proof],
+  };
+}
+
+export function buildRevealOpenPacksFallbackCall(player: string): ContractCallSpec {
+  return {
+    method: 'reveal_open_packs_fallback',
+    args: [player],
+  };
+}
+
+export function encodeForgeTrios(
+  trios: ReadonlyArray<ReadonlyArray<Badge>>
+): Array<[number, number, number]> {
+  return trios.map((trio) => {
     if (trio.length !== 3) {
       throw new Error('Forge trio must contain exactly 3 badges');
     }
@@ -908,8 +1067,12 @@ export function buildForgeBatchCall(trios: ReadonlyArray<ReadonlyArray<Badge>>):
       encodeBadgeId(trio[0].tier, trio[0].projectId, trio[0].shape),
       encodeBadgeId(trio[1].tier, trio[1].projectId, trio[1].shape),
       encodeBadgeId(trio[2].tier, trio[2].projectId, trio[2].shape),
-    ] as const;
+    ];
   });
+}
+
+export function buildForgeBatchCall(trios: ReadonlyArray<ReadonlyArray<Badge>>): ContractCallSpec {
+  const encodedTrios = encodeForgeTrios(trios);
 
   if (encodedTrios.length === 1) {
     return {
@@ -921,6 +1084,28 @@ export function buildForgeBatchCall(trios: ReadonlyArray<ReadonlyArray<Badge>>):
   return {
     method: 'forge_batch',
     args: [encodedTrios.map(([b1, b2, b3]) => ({ 0: b1, 1: b2, 2: b3 }))],
+  };
+}
+
+export function buildCommitForgeCall(trios: ReadonlyArray<ReadonlyArray<Badge>>): ContractCallSpec {
+  const encodedTrios = encodeForgeTrios(trios);
+  return {
+    method: 'commit_forge',
+    args: [encodedTrios.map(([b1, b2, b3]) => ({ 0: b1, 1: b2, 2: b3 }))],
+  };
+}
+
+export function buildRevealForgeCall(player: string, proof: VrfProof): ContractCallSpec {
+  return {
+    method: 'reveal_forge',
+    args: [player, proof],
+  };
+}
+
+export function buildRevealForgeFallbackCall(player: string): ContractCallSpec {
+  return {
+    method: 'reveal_forge_fallback',
+    args: [player],
   };
 }
 
@@ -1008,15 +1193,15 @@ export async function executeBuyPacks(
   return { txHash, deployedInTx, fallbackReason };
 }
 
-export async function executeOpenPacksBatch(
+export async function executeCommitOpenPacks(
   starknetAddress: string,
   sessionPrivateKey: string,
   packType: PackType,
   count: number,
   affiliation?: { shape?: BadgeShape; projectId?: string },
   execOpts?: ExecutionModeOptions
-): Promise<TxExecutionResult & { badges: Badge[] }> {
-  const spec = buildOpenPacksBatchCall(packType, count, affiliation);
+): Promise<TxExecutionResult & { commit: PendingPackCommit | null }> {
+  const spec = buildCommitOpenPacksCall(packType, count, affiliation);
   const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
     await executeContractWrite({
       starknetAddress,
@@ -1025,22 +1210,60 @@ export async function executeOpenPacksBatch(
       args: spec.args,
       execOpts,
     });
+  const commit = await parsePackCommitFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, commit, deployedInTx, fallbackReason };
+}
 
+export async function executeRevealOpenPacks(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  player: string,
+  proof: VrfProof,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { badges: Badge[] }> {
+  const spec = buildRevealOpenPacksCall(player, proof);
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractWrite({
+      starknetAddress,
+      sessionPrivateKey,
+      method: spec.method,
+      args: spec.args,
+      execOpts,
+    });
   const pulledBadges = await parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash);
   return { txHash, badges: pulledBadges, deployedInTx, fallbackReason };
 }
 
-export async function executeQuickBuyAndOpen(
+export async function executeRevealOpenPacksFallback(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  player: string,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { badges: Badge[] }> {
+  const spec = buildRevealOpenPacksFallbackCall(player);
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractWrite({
+      starknetAddress,
+      sessionPrivateKey,
+      method: spec.method,
+      args: spec.args,
+      execOpts,
+    });
+  const pulledBadges = await parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, badges: pulledBadges, deployedInTx, fallbackReason };
+}
+
+export async function executeQuickBuyAndCommit(
   starknetAddress: string,
   sessionPrivateKey: string,
   packType: PackType,
   count: number,
   affiliation?: { shape?: BadgeShape; projectId?: string },
   execOpts?: ExecutionModeOptions
-): Promise<TxExecutionResult & { badges: Badge[] }> {
+): Promise<TxExecutionResult & { commit: PendingPackCommit | null }> {
   const calls = [
     buildBuyPacksCall(packType, count),
-    buildOpenPacksBatchCall(packType, count, affiliation),
+    buildCommitOpenPacksCall(packType, count, affiliation),
   ];
   const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
     await executeContractCalls({
@@ -1049,9 +1272,67 @@ export async function executeQuickBuyAndOpen(
       calls,
       execOpts,
     });
+  const commit = await parsePackCommitFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, commit, deployedInTx, fallbackReason };
+}
 
-  const pulledBadges = await parseOpenedBadgesFromReceipt(provider, contract, receipt, txHash);
-  return { txHash, badges: pulledBadges, deployedInTx, fallbackReason };
+export async function executeCommitForge(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  trios: ReadonlyArray<ReadonlyArray<Badge>>,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { commit: PendingForgeCommit | null }> {
+  const encodedTrios = encodeForgeTrios(trios);
+  const spec = buildCommitForgeCall(trios);
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractWrite({
+      starknetAddress,
+      sessionPrivateKey,
+      method: spec.method,
+      args: spec.args,
+      execOpts,
+    });
+  const commit = await parseForgeCommitFromReceipt(provider, contract, receipt, txHash, encodedTrios);
+  return { txHash, commit, deployedInTx, fallbackReason };
+}
+
+export async function executeRevealForge(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  player: string,
+  proof: VrfProof,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { badges: Badge[] }> {
+  const spec = buildRevealForgeCall(player, proof);
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractWrite({
+      starknetAddress,
+      sessionPrivateKey,
+      method: spec.method,
+      args: spec.args,
+      execOpts,
+    });
+  const mintedBadges = await parseForgedBadgesFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, badges: mintedBadges, deployedInTx, fallbackReason };
+}
+
+export async function executeRevealForgeFallback(
+  starknetAddress: string,
+  sessionPrivateKey: string,
+  player: string,
+  execOpts?: ExecutionModeOptions
+): Promise<TxExecutionResult & { badges: Badge[] }> {
+  const spec = buildRevealForgeFallbackCall(player);
+  const { txHash, receipt, contract, provider, deployedInTx, fallbackReason } =
+    await executeContractWrite({
+      starknetAddress,
+      sessionPrivateKey,
+      method: spec.method,
+      args: spec.args,
+      execOpts,
+    });
+  const mintedBadges = await parseForgedBadgesFromReceipt(provider, contract, receipt, txHash);
+  return { txHash, badges: mintedBadges, deployedInTx, fallbackReason };
 }
 
 export async function executeForgeBatch(

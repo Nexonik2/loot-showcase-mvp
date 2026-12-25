@@ -1,4 +1,7 @@
-use crate::types::{PackStash, PlayerState, ShowcaseGrid};
+use crate::types::{
+    PackStash, PendingForgeCommit, PendingPackCommit, PlayerState, ShowcaseGrid,
+};
+use crate::vrf::VrfProof;
 use starknet::ContractAddress;
 use starknet::eth_address::EthAddress;
 
@@ -18,6 +21,13 @@ pub trait ILootShowcase<TContractState> {
     fn get_post_season_end_timestamp(self: @TContractState) -> u64;
     fn get_owner(self: @TContractState) -> ContractAddress;
     fn get_pending_owner(self: @TContractState) -> ContractAddress;
+    fn get_vrf_public_key(self: @TContractState) -> (felt252, felt252);
+    fn get_pending_pack_commit(
+        self: @TContractState, player: ContractAddress,
+    ) -> PendingPackCommit;
+    fn get_pending_forge_commit(
+        self: @TContractState, player: ContractAddress,
+    ) -> (PendingForgeCommit, Array<(u16, u16, u16)>);
     fn get_starknet_merkle_root(self: @TContractState) -> felt252;
     fn is_evm_aligned(self: @TContractState, evm_address: EthAddress) -> bool;
     fn is_starknet_aligned(self: @TContractState, starknet_wallet: ContractAddress) -> bool;
@@ -75,11 +85,18 @@ pub trait ILootShowcase<TContractState> {
     fn claim_daily_faucet(ref self: TContractState) -> u64;
     fn claim_calendar_day(ref self: TContractState, day: u8);
     fn buy_packs(ref self: TContractState, pack_type: u8, count: u32);
-    fn open_packs_batch(
-        ref self: TContractState, pack_type: u8, count: u32, bias: u8,
+    fn commit_open_packs(ref self: TContractState, pack_type: u8, count: u32, bias: u8) -> u64;
+    fn reveal_open_packs(
+        ref self: TContractState, player: ContractAddress, proof: VrfProof,
     ) -> Array<u16>;
+    fn reveal_open_packs_fallback(ref self: TContractState, player: ContractAddress) -> Array<u16>;
     fn forge_badges(ref self: TContractState, b1: u16, b2: u16, b3: u16) -> u16;
     fn forge_batch(ref self: TContractState, recipes: Span<(u16, u16, u16)>) -> Array<u16>;
+    fn commit_forge(ref self: TContractState, recipes: Span<(u16, u16, u16)>) -> u64;
+    fn reveal_forge(
+        ref self: TContractState, player: ContractAddress, proof: VrfProof,
+    ) -> Array<u16>;
+    fn reveal_forge_fallback(ref self: TContractState, player: ContractAddress) -> Array<u16>;
     fn inscribe_slot(ref self: TContractState, slot_id: u8, badge_id: u16);
     fn swap_showcase_slots(ref self: TContractState, slot_a: u8, slot_b: u8);
     fn mint_showcase(ref self: TContractState);
@@ -87,6 +104,7 @@ pub trait ILootShowcase<TContractState> {
     // Owner Admin
     fn set_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
     fn set_starknet_eligibility_merkle_root(ref self: TContractState, new_root: felt252);
+    fn set_vrf_public_key(ref self: TContractState, new_pk_x: felt252, new_pk_y: felt252);
     fn transfer_ownership(ref self: TContractState, new_owner: ContractAddress);
     fn accept_ownership(ref self: TContractState);
 
@@ -98,31 +116,37 @@ pub trait ILootShowcase<TContractState> {
 pub mod LootShowcase {
     use core::dict::Felt252Dict;
     use core::num::traits::Zero;
-    use core::poseidon::poseidon_hash_span;
     use starknet::eth_address::EthAddress;
     use starknet::storage::{
         Map, StorageMapReadAccess, StorageMapWriteAccess, StoragePointerReadAccess,
         StoragePointerWriteAccess,
     };
+    use starknet::syscalls::get_block_hash_syscall;
     use starknet::{
-        ContractAddress, get_block_timestamp, get_caller_address, get_contract_address,
-        get_tx_info,
+        ContractAddress, SyscallResultTrait, get_block_number, get_block_timestamp,
+        get_caller_address, get_contract_address, get_tx_info,
     };
     use crate::alignment::{
         compute_eligibility_leaf, compute_starknet_eligibility_leaf,
         verify_evm_alignment_signature, verify_poseidon_merkle_proof,
         verify_starknet_alignment_signature,
     };
-    use crate::forge::resolve_forge_recipe;
+    use crate::forge::{resolve_forge_recipe, validate_forge_recipe};
     use crate::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id, validate_pack_bias};
     use crate::synergy::{calculate_claimable_yield, set_showcase_slot, swap_showcase_slots_in_grid};
     use crate::types::{
         BASE_FAUCET_INK, CALENDAR_DAYS, MAX_BATCH_SIZE, MAX_STARTER_INK, MAX_STARTER_PACKS,
         NUM_BADGE_IDS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER, POST_SEASON_DURATION_SECS,
-        PackStash, PlayerState, SEASON_DAYS, SEASON_DURATION_SECS, SECONDS_PER_DAY, ShowcaseGrid,
-        ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE, combine_holder_mult_bps,
-        compute_next_season_week_streak, decode_badge_id, effective_holder_bps, encode_badge_id,
-        get_inscribe_cost, get_pack_cost, is_wildcard_id,
+        PackStash, PendingForgeCommit, PendingPackCommit, PlayerState, SEASON_DAYS,
+        SEASON_DURATION_SECS, SECONDS_PER_DAY, ShowcaseGrid, ShowcaseSlot, WILDCARD_PROJECT,
+        WILDCARD_SHAPE, combine_holder_mult_bps, compute_next_season_week_streak, decode_badge_id,
+        effective_holder_bps, empty_pending_forge_commit, empty_pending_pack_commit,
+        encode_badge_id, get_inscribe_cost, get_pack_cost, is_wildcard_id,
+    };
+    use crate::vrf::{
+        VRF_FALLBACK_BLOCKS, VRF_KIND_FORGE, VRF_KIND_PACK, VrfProof, assert_valid_vrf_public_key,
+        compute_fallback_entropy, compute_forge_payload_hash, compute_pack_payload_hash,
+        compute_vrf_input_hash, pack_forge_recipe, unpack_forge_recipe, verify_ecvrf_proof,
     };
     use super::PlayerSnapshot;
 
@@ -136,6 +160,12 @@ pub mod LootShowcase {
         reentrancy_locked: bool,
         eligibility_merkle_root: felt252,
         starknet_eligibility_merkle_root: felt252,
+        vrf_pk_x: felt252,
+        vrf_pk_y: felt252,
+        commit_counters: Map<ContractAddress, u64>,
+        pending_pack_commits: Map<ContractAddress, PendingPackCommit>,
+        pending_forge_commits: Map<ContractAddress, PendingForgeCommit>,
+        pending_forge_recipes: Map<(ContractAddress, u8), u64>,
         player_states: Map<ContractAddress, PlayerState>,
         showcase_grids: Map<ContractAddress, ShowcaseGrid>,
         pack_stashes: Map<ContractAddress, PackStash>,
@@ -156,7 +186,9 @@ pub mod LootShowcase {
         FaucetClaimed: FaucetClaimed,
         CalendarDayClaimed: CalendarDayClaimed,
         PacksPurchased: PacksPurchased,
+        PackOpenCommitted: PackOpenCommitted,
         PacksOpened: PacksOpened,
+        ForgeCommitted: ForgeCommitted,
         BadgeForged: BadgeForged,
         SlotInscribed: SlotInscribed,
         BadgeTransferSingle: BadgeTransferSingle,
@@ -165,6 +197,7 @@ pub mod LootShowcase {
         ShowcaseMinted: ShowcaseMinted,
         ShowcaseTransferred: ShowcaseTransferred,
         EligibilityMerkleRootUpdated: EligibilityMerkleRootUpdated,
+        VrfPublicKeyUpdated: VrfPublicKeyUpdated,
         OwnershipTransferStarted: OwnershipTransferStarted,
         OwnershipTransferred: OwnershipTransferred,
         TestnetDaysAdvanced: TestnetDaysAdvanced,
@@ -215,6 +248,18 @@ pub mod LootShowcase {
     }
 
     #[derive(Drop, starknet::Event)]
+    pub struct PackOpenCommitted {
+        #[key]
+        pub player: ContractAddress,
+        pub commit_id: u64,
+        pub commit_block: u64,
+        pub pack_type: u8,
+        pub count: u32,
+        pub bias: u8,
+        pub base_nonce: u32,
+    }
+
+    #[derive(Drop, starknet::Event)]
     pub struct PacksOpened {
         #[key]
         pub player: ContractAddress,
@@ -222,6 +267,17 @@ pub mod LootShowcase {
         pub count: u32,
         pub bias: u8,
         pub badge_ids: Span<u16>,
+    }
+
+    #[derive(Drop, starknet::Event)]
+    pub struct ForgeCommitted {
+        #[key]
+        pub player: ContractAddress,
+        pub commit_id: u64,
+        pub commit_block: u64,
+        pub recipe_count: u8,
+        pub base_nonce: u64,
+        pub recipes_hash: felt252,
     }
 
     #[derive(Drop, starknet::Event)]
@@ -298,6 +354,14 @@ pub mod LootShowcase {
     }
 
     #[derive(Drop, starknet::Event)]
+    pub struct VrfPublicKeyUpdated {
+        pub old_pk_x: felt252,
+        pub old_pk_y: felt252,
+        pub new_pk_x: felt252,
+        pub new_pk_y: felt252,
+    }
+
+    #[derive(Drop, starknet::Event)]
     pub struct OwnershipTransferStarted {
         #[key]
         pub previous_owner: ContractAddress,
@@ -328,8 +392,11 @@ pub mod LootShowcase {
         season_start_timestamp: u64,
         eligibility_merkle_root: felt252,
         starknet_eligibility_merkle_root: felt252,
+        vrf_public_key_x: felt252,
+        vrf_public_key_y: felt252,
     ) {
         assert(!owner.is_zero(), 'Invalid owner address');
+        let _ = assert_valid_vrf_public_key(vrf_public_key_x, vrf_public_key_y);
         self.owner.write(owner);
         self.pending_owner.write(Zero::zero());
         self.season_start_timestamp.write(season_start_timestamp);
@@ -340,6 +407,8 @@ pub mod LootShowcase {
         self.reentrancy_locked.write(false);
         self.eligibility_merkle_root.write(eligibility_merkle_root);
         self.starknet_eligibility_merkle_root.write(starknet_eligibility_merkle_root);
+        self.vrf_pk_x.write(vrf_public_key_x);
+        self.vrf_pk_y.write(vrf_public_key_y);
     }
 
     #[generate_trait]
@@ -435,10 +504,149 @@ pub mod LootShowcase {
             res
         }
 
-        fn tx_entropy(self: @ContractState, salt: felt252) -> felt252 {
-            let tx_hash = get_tx_info().unbox().transaction_hash;
-            let ts: felt252 = get_block_timestamp().into();
-            poseidon_hash_span(array![ts, tx_hash, salt].span())
+        fn pack_msg_hash(self: @ContractState, player: ContractAddress, commit: PendingPackCommit) -> felt252 {
+            let payload_hash = compute_pack_payload_hash(
+                commit.pack_type, commit.count, commit.bias, commit.base_nonce,
+            );
+            compute_vrf_input_hash(
+                get_contract_address(),
+                get_tx_info().unbox().chain_id,
+                player,
+                VRF_KIND_PACK,
+                commit.commit_id,
+                commit.commit_block,
+                payload_hash,
+            )
+        }
+
+        fn forge_msg_hash(
+            self: @ContractState,
+            player: ContractAddress,
+            commit: PendingForgeCommit,
+            recipes: Span<(u16, u16, u16)>,
+        ) -> felt252 {
+            let payload_hash = compute_forge_payload_hash(commit.base_nonce, recipes);
+            compute_vrf_input_hash(
+                get_contract_address(),
+                get_tx_info().unbox().chain_id,
+                player,
+                VRF_KIND_FORGE,
+                commit.commit_id,
+                commit.commit_block,
+                payload_hash,
+            )
+        }
+
+        fn load_pending_forge_recipes(
+            self: @ContractState, player: ContractAddress, recipe_count: u8,
+        ) -> Array<(u16, u16, u16)> {
+            let mut recipes: Array<(u16, u16, u16)> = array![];
+            let mut i: u8 = 0;
+            while i < recipe_count {
+                let packed = self.pending_forge_recipes.read((player, i));
+                recipes.append(unpack_forge_recipe(packed));
+                i += 1;
+            }
+            recipes
+        }
+
+        fn settle_pack_commit(
+            ref self: ContractState,
+            player: ContractAddress,
+            commit: PendingPackCommit,
+            entropy: felt252,
+        ) -> Array<u16> {
+            // CEI: clear pending commit before minting badges and emitting events
+            self.pending_pack_commits.write(player, empty_pending_pack_commit());
+
+            let player_felt: felt252 = player.into();
+            let mut counts: Felt252Dict<u32> = Default::default();
+            let mut unique_ids: Array<u16> = array![];
+            let mut pulls: Array<u16> = array![];
+
+            let mut p: u32 = 0;
+            while p < commit.count {
+                let skeletons = expand_pack_skeletons(
+                    entropy, player_felt, commit.pack_type, commit.base_nonce + p,
+                );
+                let mut s: usize = 0;
+                while s < 5 {
+                    let badge_id = resolve_skeleton_badge_id(
+                        *skeletons.at(s), commit.pack_type, commit.bias,
+                    );
+                    pulls.append(badge_id);
+
+                    let key: felt252 = badge_id.into();
+                    let prev = counts.get(key);
+                    if prev == 0 {
+                        unique_ids.append(badge_id);
+                    }
+                    counts.insert(key, prev + 1);
+                    s += 1;
+                }
+                p += 1;
+            }
+
+            let mut u: usize = 0;
+            while u < unique_ids.len() {
+                let id = *unique_ids.at(u);
+                let delta = counts.get(id.into());
+                self.add_badge_balance(player, id, delta);
+                u += 1;
+            }
+
+            self
+                .emit(
+                    PacksOpened {
+                        player,
+                        pack_type: commit.pack_type,
+                        count: commit.count,
+                        bias: commit.bias,
+                        badge_ids: pulls.span(),
+                    },
+                );
+            pulls
+        }
+
+        fn settle_forge_commit(
+            ref self: ContractState,
+            player: ContractAddress,
+            commit: PendingForgeCommit,
+            recipes: Span<(u16, u16, u16)>,
+            entropy: felt252,
+        ) -> Array<u16> {
+            // CEI: clear pending commit & recipe slots before crediting outputs
+            self.pending_forge_commits.write(player, empty_pending_forge_commit());
+            let mut c: u8 = 0;
+            while c < commit.recipe_count {
+                self.pending_forge_recipes.write((player, c), 0);
+                c += 1;
+            }
+
+            let player_felt: felt252 = player.into();
+            let mut outputs: Array<u16> = array![];
+            let mut i: usize = 0;
+            while i < recipes.len() {
+                let (b1, b2, b3) = *recipes.at(i);
+                let res = resolve_forge_recipe(
+                    b1, b2, b3, entropy, player_felt, commit.base_nonce + i.into(),
+                );
+                self.add_badge_balance(player, res.output_badge_id, 1);
+                outputs.append(res.output_badge_id);
+                self
+                    .emit(
+                        BadgeForged {
+                            player,
+                            b1,
+                            b2,
+                            b3,
+                            output_badge_id: res.output_badge_id,
+                            ink_cost: res.ink_cost,
+                        },
+                    );
+                i += 1;
+            }
+            outputs
         }
 
         fn add_badge_balance(
@@ -499,6 +707,24 @@ pub mod LootShowcase {
 
         fn get_pending_owner(self: @ContractState) -> ContractAddress {
             self.pending_owner.read()
+        }
+
+        fn get_vrf_public_key(self: @ContractState) -> (felt252, felt252) {
+            (self.vrf_pk_x.read(), self.vrf_pk_y.read())
+        }
+
+        fn get_pending_pack_commit(
+            self: @ContractState, player: ContractAddress,
+        ) -> PendingPackCommit {
+            self.pending_pack_commits.read(player)
+        }
+
+        fn get_pending_forge_commit(
+            self: @ContractState, player: ContractAddress,
+        ) -> (PendingForgeCommit, Array<(u16, u16, u16)>) {
+            let commit = self.pending_forge_commits.read(player);
+            let recipes = self.load_pending_forge_recipes(player, commit.recipe_count);
+            (commit, recipes)
         }
 
         fn get_starknet_merkle_root(self: @ContractState) -> felt252 {
@@ -874,18 +1100,20 @@ pub mod LootShowcase {
             self.release_reentrancy_lock();
         }
 
-        fn open_packs_batch(
+        fn commit_open_packs(
             ref self: ContractState, pack_type: u8, count: u32, bias: u8,
-        ) -> Array<u16> {
+        ) -> u64 {
             self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
             assert(count > 0 && count <= MAX_BATCH_SIZE, 'Invalid batch size');
             validate_pack_bias(pack_type, bias);
+            assert(
+                self.pending_pack_commits.read(player).commit_id == 0,
+                'Pending pack commit exists',
+            );
 
-            let player_felt: felt252 = player.into();
             let mut stash = self.pack_stashes.read(player);
-
             let base_nonce: u32 = if pack_type == PACK_EXPLORER {
                 assert(stash.explorer_packs >= count, 'Insufficient Explorer packs');
                 let n = stash.explorer_nonce;
@@ -909,40 +1137,60 @@ pub mod LootShowcase {
             };
             self.pack_stashes.write(player, stash);
 
-            let entropy = self.tx_entropy(base_nonce.into());
-            let mut counts: Felt252Dict<u32> = Default::default();
-            let mut unique_ids: Array<u16> = array![];
-            let mut pulls: Array<u16> = array![];
+            let commit_id = self.commit_counters.read(player) + 1;
+            self.commit_counters.write(player, commit_id);
+            let commit_block = get_block_number();
+            self
+                .pending_pack_commits
+                .write(
+                    player,
+                    PendingPackCommit {
+                        commit_id, commit_block, pack_type, count, bias, base_nonce,
+                    },
+                );
 
-            let mut p: u32 = 0;
-            while p < count {
-                let skeletons = expand_pack_skeletons(entropy, player_felt, pack_type, base_nonce + p);
-                let mut s: usize = 0;
-                while s < 5 {
-                    let badge_id = resolve_skeleton_badge_id(*skeletons.at(s), pack_type, bias);
-                    pulls.append(badge_id);
+            self
+                .emit(
+                    PackOpenCommitted {
+                        player, commit_id, commit_block, pack_type, count, bias, base_nonce,
+                    },
+                );
+            self.release_reentrancy_lock();
+            commit_id
+        }
 
-                    let key: felt252 = badge_id.into();
-                    let prev = counts.get(key);
-                    if prev == 0 {
-                        unique_ids.append(badge_id);
-                    }
-                    counts.insert(key, prev + 1);
-                    s += 1;
-                }
-                p += 1;
-            }
+        fn reveal_open_packs(
+            ref self: ContractState, player: ContractAddress, proof: VrfProof,
+        ) -> Array<u16> {
+            self.acquire_reentrancy_lock();
+            let commit = self.pending_pack_commits.read(player);
+            assert(commit.commit_id != 0, 'No pending pack commit');
 
-            // Flush deduplicated badge balance deltas (1 write per unique badge ID)
-            let mut u: usize = 0;
-            while u < unique_ids.len() {
-                let id = *unique_ids.at(u);
-                let delta = counts.get(id.into());
-                self.add_badge_balance(player, id, delta);
-                u += 1;
-            }
+            let msg_hash = self.pack_msg_hash(player, commit);
+            let entropy = verify_ecvrf_proof(
+                self.vrf_pk_x.read(), self.vrf_pk_y.read(), msg_hash, proof,
+            );
+            let pulls = self.settle_pack_commit(player, commit, entropy);
+            self.release_reentrancy_lock();
+            pulls
+        }
 
-            self.emit(PacksOpened { player, pack_type, count, bias, badge_ids: pulls.span() });
+        fn reveal_open_packs_fallback(
+            ref self: ContractState, player: ContractAddress,
+        ) -> Array<u16> {
+            self.acquire_reentrancy_lock();
+            let commit = self.pending_pack_commits.read(player);
+            assert(commit.commit_id != 0, 'No pending pack commit');
+            assert(
+                get_block_number() >= commit.commit_block + VRF_FALLBACK_BLOCKS,
+                'Fallback delay not elapsed',
+            );
+            let block_hash = get_block_hash_syscall(commit.commit_block + 1).unwrap_syscall();
+            assert(block_hash != 0, 'Unavailable block hash');
+
+            let msg_hash = self.pack_msg_hash(player, commit);
+            let entropy = compute_fallback_entropy(block_hash, msg_hash);
+            let pulls = self.settle_pack_commit(player, commit, entropy);
             self.release_reentrancy_lock();
             pulls
         }
@@ -951,18 +1199,17 @@ pub mod LootShowcase {
             self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
-            let player_felt: felt252 = player.into();
             let mut state = self.player_states.read(player);
             let nonce = self.forge_nonces.read(player);
-            let entropy = self.tx_entropy(nonce.into());
 
-            let res = resolve_forge_recipe(b1, b2, b3, entropy, player_felt, nonce);
-            assert(state.ink_balance >= res.ink_cost, 'Insufficient INK');
-            state.ink_balance -= res.ink_cost;
+            let v = validate_forge_recipe(b1, b2, b3);
+            assert(v.is_deterministic, 'Random forge requires commit');
+            assert(state.ink_balance >= v.ink_cost, 'Insufficient INK');
+            state.ink_balance -= v.ink_cost;
             self.player_states.write(player, state);
 
             self.burn_three_badges(player, b1, b2, b3);
-            self.add_badge_balance(player, res.output_badge_id, 1);
+            self.add_badge_balance(player, v.deterministic_output_id, 1);
             self.forge_nonces.write(player, nonce + 1);
 
             self
@@ -972,12 +1219,12 @@ pub mod LootShowcase {
                         b1,
                         b2,
                         b3,
-                        output_badge_id: res.output_badge_id,
-                        ink_cost: res.ink_cost,
+                        output_badge_id: v.deterministic_output_id,
+                        ink_cost: v.ink_cost,
                     },
                 );
             self.release_reentrancy_lock();
-            res.output_badge_id
+            v.deterministic_output_id
         }
 
         fn forge_batch(ref self: ContractState, recipes: Span<(u16, u16, u16)>) -> Array<u16> {
@@ -986,22 +1233,21 @@ pub mod LootShowcase {
             self.assert_season_active_for(player);
             assert(recipes.len() > 0 && recipes.len() <= MAX_BATCH_SIZE, 'Invalid batch size');
 
-            let player_felt: felt252 = player.into();
             let mut state = self.player_states.read(player);
             let mut nonce = self.forge_nonces.read(player);
-            let entropy = self.tx_entropy(nonce.into());
             let mut outputs: Array<u16> = array![];
 
             let mut i: usize = 0;
             while i < recipes.len() {
                 let (b1, b2, b3) = *recipes.at(i);
-                let res = resolve_forge_recipe(b1, b2, b3, entropy, player_felt, nonce);
-                assert(state.ink_balance >= res.ink_cost, 'Insufficient INK');
-                state.ink_balance -= res.ink_cost;
+                let v = validate_forge_recipe(b1, b2, b3);
+                assert(v.is_deterministic, 'Random forge requires commit');
+                assert(state.ink_balance >= v.ink_cost, 'Insufficient INK');
+                state.ink_balance -= v.ink_cost;
 
                 self.burn_three_badges(player, b1, b2, b3);
-                self.add_badge_balance(player, res.output_badge_id, 1);
-                outputs.append(res.output_badge_id);
+                self.add_badge_balance(player, v.deterministic_output_id, 1);
+                outputs.append(v.deterministic_output_id);
 
                 self
                     .emit(
@@ -1010,8 +1256,8 @@ pub mod LootShowcase {
                             b1,
                             b2,
                             b3,
-                            output_badge_id: res.output_badge_id,
-                            ink_cost: res.ink_cost,
+                            output_badge_id: v.deterministic_output_id,
+                            ink_cost: v.ink_cost,
                         },
                     );
                 nonce += 1;
@@ -1020,6 +1266,94 @@ pub mod LootShowcase {
 
             self.player_states.write(player, state);
             self.forge_nonces.write(player, nonce);
+            self.release_reentrancy_lock();
+            outputs
+        }
+
+        fn commit_forge(ref self: ContractState, recipes: Span<(u16, u16, u16)>) -> u64 {
+            self.acquire_reentrancy_lock();
+            let player = get_caller_address();
+            self.assert_season_active_for(player);
+            assert(recipes.len() > 0 && recipes.len() <= MAX_BATCH_SIZE, 'Invalid batch size');
+            assert(
+                self.pending_forge_commits.read(player).commit_id == 0,
+                'Pending forge commit exists',
+            );
+
+            let mut state = self.player_states.read(player);
+            let base_nonce = self.forge_nonces.read(player);
+            let recipe_count: u8 = recipes.len().try_into().unwrap();
+
+            let mut i: usize = 0;
+            while i < recipes.len() {
+                let (b1, b2, b3) = *recipes.at(i);
+                let v = validate_forge_recipe(b1, b2, b3);
+                assert(state.ink_balance >= v.ink_cost, 'Insufficient INK');
+                state.ink_balance -= v.ink_cost;
+                self.burn_three_badges(player, b1, b2, b3);
+                let idx_u8: u8 = i.try_into().unwrap();
+                self.pending_forge_recipes.write((player, idx_u8), pack_forge_recipe(b1, b2, b3));
+                i += 1;
+            }
+
+            self.player_states.write(player, state);
+            self.forge_nonces.write(player, base_nonce + recipes.len().into());
+
+            let commit_id = self.commit_counters.read(player) + 1;
+            self.commit_counters.write(player, commit_id);
+            let commit_block = get_block_number();
+            self
+                .pending_forge_commits
+                .write(
+                    player,
+                    PendingForgeCommit { commit_id, commit_block, recipe_count, base_nonce },
+                );
+
+            let recipes_hash = compute_forge_payload_hash(base_nonce, recipes);
+            self
+                .emit(
+                    ForgeCommitted {
+                        player, commit_id, commit_block, recipe_count, base_nonce, recipes_hash,
+                    },
+                );
+            self.release_reentrancy_lock();
+            commit_id
+        }
+
+        fn reveal_forge(
+            ref self: ContractState, player: ContractAddress, proof: VrfProof,
+        ) -> Array<u16> {
+            self.acquire_reentrancy_lock();
+            let commit = self.pending_forge_commits.read(player);
+            assert(commit.commit_id != 0, 'No pending forge commit');
+            let recipes = self.load_pending_forge_recipes(player, commit.recipe_count);
+
+            let msg_hash = self.forge_msg_hash(player, commit, recipes.span());
+            let entropy = verify_ecvrf_proof(
+                self.vrf_pk_x.read(), self.vrf_pk_y.read(), msg_hash, proof,
+            );
+            let outputs = self.settle_forge_commit(player, commit, recipes.span(), entropy);
+            self.release_reentrancy_lock();
+            outputs
+        }
+
+        fn reveal_forge_fallback(
+            ref self: ContractState, player: ContractAddress,
+        ) -> Array<u16> {
+            self.acquire_reentrancy_lock();
+            let commit = self.pending_forge_commits.read(player);
+            assert(commit.commit_id != 0, 'No pending forge commit');
+            assert(
+                get_block_number() >= commit.commit_block + VRF_FALLBACK_BLOCKS,
+                'Fallback delay not elapsed',
+            );
+            let block_hash = get_block_hash_syscall(commit.commit_block + 1).unwrap_syscall();
+            assert(block_hash != 0, 'Unavailable block hash');
+
+            let recipes = self.load_pending_forge_recipes(player, commit.recipe_count);
+            let msg_hash = self.forge_msg_hash(player, commit, recipes.span());
+            let entropy = compute_fallback_entropy(block_hash, msg_hash);
+            let outputs = self.settle_forge_commit(player, commit, recipes.span(), entropy);
             self.release_reentrancy_lock();
             outputs
         }
@@ -1103,6 +1437,18 @@ pub mod LootShowcase {
             let old_root = self.starknet_eligibility_merkle_root.read();
             self.starknet_eligibility_merkle_root.write(new_root);
             self.emit(EligibilityMerkleRootUpdated { lane: 'STARKNET', old_root, new_root });
+            self.release_reentrancy_lock();
+        }
+
+        fn set_vrf_public_key(ref self: ContractState, new_pk_x: felt252, new_pk_y: felt252) {
+            self.acquire_reentrancy_lock();
+            assert(get_caller_address() == self.owner.read(), 'Only owner');
+            let _ = assert_valid_vrf_public_key(new_pk_x, new_pk_y);
+            let old_pk_x = self.vrf_pk_x.read();
+            let old_pk_y = self.vrf_pk_y.read();
+            self.vrf_pk_x.write(new_pk_x);
+            self.vrf_pk_y.write(new_pk_y);
+            self.emit(VrfPublicKeyUpdated { old_pk_x, old_pk_y, new_pk_x, new_pk_y });
             self.release_reentrancy_lock();
         }
 
