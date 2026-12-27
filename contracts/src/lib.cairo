@@ -1,7 +1,12 @@
 pub mod alignment;
+pub mod base64;
 pub mod forge;
 pub mod gacha;
 pub mod loot_showcase;
+pub mod showcase_nft;
+pub mod standards;
+pub mod svg_renderer;
+pub mod svg_vectors;
 pub mod synergy;
 pub mod types;
 pub mod vrf;

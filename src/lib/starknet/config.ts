@@ -10,6 +10,10 @@ interface DeploymentConfig {
   deployerAddress: string;
   contractAddress: string;
   classHash: string;
+  showcaseNftAddress?: string;
+  showcaseNftClassHash?: string;
+  svgRendererAddress?: string;
+  svgRendererClassHash?: string;
   seasonStartTimestamp: number;
   eligibilityMerkleRoot: string;
   starknetEligibilityMerkleRoot?: string;
@@ -30,6 +34,16 @@ const envRpcUrl =
 const envContractAddress =
   typeof import.meta !== 'undefined' && import.meta.env?.VITE_LOOT_SHOWCASE_ADDRESS
     ? String(import.meta.env.VITE_LOOT_SHOWCASE_ADDRESS).trim()
+    : '';
+
+const envShowcaseNftAddress =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_SHOWCASE_NFT_ADDRESS
+    ? String(import.meta.env.VITE_SHOWCASE_NFT_ADDRESS).trim()
+    : '';
+
+const envSvgRendererAddress =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_SVG_RENDERER_ADDRESS
+    ? String(import.meta.env.VITE_SVG_RENDERER_ADDRESS).trim()
     : '';
 
 const envPaymasterApiKey =
@@ -61,6 +75,8 @@ export const STARKNET_CONFIG = {
   network: deployment.network || 'SN_SEPOLIA',
   rpcUrl: envRpcUrl || deployment.rpcUrl || 'https://starknet-sepolia.drpc.org',
   contractAddress: envContractAddress || deployment.contractAddress || '',
+  showcaseNftAddress: envShowcaseNftAddress || deployment.showcaseNftAddress || '',
+  svgRendererAddress: envSvgRendererAddress || deployment.svgRendererAddress || '',
   ozAccountClassHash:
     deployment.ozAccountClassHash ||
     '0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564',

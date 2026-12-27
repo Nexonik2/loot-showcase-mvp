@@ -27,6 +27,13 @@ use loot_showcase::loot_showcase::{
     ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait, ILootShowcaseSafeDispatcher,
     ILootShowcaseSafeDispatcherTrait,
 };
+use loot_showcase::showcase_nft::{
+    IShowcaseNFTDispatcher, IShowcaseNFTDispatcherTrait, IShowcaseNFTSafeDispatcher,
+    IShowcaseNFTSafeDispatcherTrait,
+};
+use loot_showcase::standards::{
+    IERC1155_ID, IERC1155_METADATA_URI_ID, IERC721_ID, IERC721_METADATA_ID, ISRC5_ID,
+};
 use loot_showcase::types::{
     NONE_BIAS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER, POST_SEASON_DURATION_SECS, PackStash,
     PackStashStorePacking, PendingForgeCommit, PendingForgeCommitStorePacking, PendingPackCommit,
@@ -217,13 +224,41 @@ fn vec_evm_root() -> felt252 {
     sorted_pair(compute_eligibility_leaf(vec_evm(), 25000, 600, 1, 1, 1), VEC_SIBLING)
 }
 
-fn deploy_with_roots(evm_root: felt252, sn_root: felt252) -> ContractAddress {
+fn deploy_stack_with_roots(
+    evm_root: felt252, sn_root: felt252,
+) -> (ContractAddress, ContractAddress, ContractAddress) {
+    let renderer_cls = declare("ShowcaseSvgRenderer").unwrap().contract_class();
+    let (renderer_addr, _) = renderer_cls.deploy(@array![]).unwrap();
+
     let class = declare("LootShowcase").unwrap().contract_class();
-    let calldata = array![owner().into(), SEASON_START.into(), evm_root, sn_root, VRF_PK_X, VRF_PK_Y];
+    let calldata = array![
+        owner().into(), SEASON_START.into(), evm_root, sn_root, VRF_PK_X, VRF_PK_Y,
+        renderer_addr.into(),
+    ];
     let (c, _) = class.deploy(@calldata).unwrap();
     start_cheat_block_timestamp(c, SEASON_START + 100);
     start_cheat_block_number(c, 100);
+
+    let nft_cls = declare("ShowcaseNFT").unwrap().contract_class();
+    let (nft_addr, _) = nft_cls.deploy(@array![c.into()]).unwrap();
+    start_cheat_caller_address(c, owner());
+    d(c).set_showcase_nft(nft_addr);
+    stop_cheat_caller_address(c);
+
+    (c, nft_addr, renderer_addr)
+}
+
+fn deploy_with_roots(evm_root: felt252, sn_root: felt252) -> ContractAddress {
+    let (c, _, _) = deploy_stack_with_roots(evm_root, sn_root);
     c
+}
+
+fn nft_d(a: ContractAddress) -> IShowcaseNFTDispatcher {
+    IShowcaseNFTDispatcher { contract_address: a }
+}
+
+fn nft_sd(a: ContractAddress) -> IShowcaseNFTSafeDispatcher {
+    IShowcaseNFTSafeDispatcher { contract_address: a }
 }
 fn deploy_default() -> ContractAddress {
     deploy_with_roots(vec_evm_root(), 0)
@@ -1509,7 +1544,7 @@ fn adv_erc1155_authorization_self_zero_and_operator() {
 #[test]
 #[feature("safe_dispatcher")]
 fn adv_showcase_erc721_soulbound_and_unlock_rules() {
-    let c = deploy_default();
+    let (c, nft, _) = deploy_stack_with_roots(vec_evm_root(), 0);
     let token: u256 = {
         let f: felt252 = alice().into();
         f.into()
@@ -1518,36 +1553,43 @@ fn adv_showcase_erc721_soulbound_and_unlock_rules() {
     start_cheat_caller_address(c, alice());
     d(c).claim_daily_faucet(); // no longer implicitly mints Showcase
     assert(d(c).owner_of_showcase(token) == addr(0), 'not implicitly minted');
+    assert_err(nft_sd(nft).owner_of(token), 'ERC721: invalid token ID');
+    assert_err(nft_sd(nft).token_uri(token), 'ERC721: invalid token ID');
 
     start_cheat_block_timestamp(c, end - 1);
     assert_err(sd(c).mint_showcase(), 'Mint locked until Day 50');
-    assert_err(sd(c).transfer_showcase(bob(), token), 'Showcase not minted');
 
     start_cheat_block_timestamp(c, end);
-    assert_err(sd(c).transfer_showcase(bob(), token), 'Showcase not minted');
     d(c).mint_showcase();
     assert(d(c).owner_of_showcase(token) == alice(), 'minted');
+    assert(nft_d(nft).owner_of(token) == alice(), 'erc721 owner');
+    assert(nft_d(nft).total_supply() == 1, 'supply 1');
     assert_err(sd(c).mint_showcase(), 'Showcase already minted');
-    assert_err(sd(c).transfer_showcase(addr(0), token), 'Transfer to zero address');
     stop_cheat_caller_address(c);
 
-    start_cheat_caller_address(c, bob());
-    assert_err(sd(c).transfer_showcase(bob(), token), 'Caller not Showcase owner');
+    // Unauthorized transfers & zero recipient fail on ShowcaseNFT
+    start_cheat_caller_address(nft, bob());
+    assert_err(nft_sd(nft).transfer_from(alice(), bob(), token), 'ERC721: unauthorized caller');
     let bob_token: u256 = {
         let f: felt252 = bob().into();
         f.into()
     };
-    assert_err(sd(c).transfer_showcase(carol(), bob_token), 'Showcase not minted');
-    stop_cheat_caller_address(c);
+    assert_err(nft_sd(nft).transfer_from(bob(), carol(), bob_token), 'ERC721: invalid token ID');
+    stop_cheat_caller_address(nft);
 
-    start_cheat_caller_address(c, alice());
-    d(c).transfer_showcase(bob(), token);
-    assert(d(c).owner_of_showcase(token) == bob(), 'transferred');
-    assert_err(sd(c).transfer_showcase(carol(), token), 'Caller not Showcase owner');
-    stop_cheat_caller_address(c);
-    start_cheat_caller_address(c, bob());
-    d(c).transfer_showcase(carol(), token);
-    assert(d(c).owner_of_showcase(token) == carol(), 'second hop');
+    start_cheat_caller_address(nft, alice());
+    assert_err(nft_sd(nft).transfer_from(alice(), addr(0), token), 'ERC721: invalid receiver');
+    nft_d(nft).approve(bob(), token);
+    assert(nft_d(nft).get_approved(token) == bob(), 'approved');
+    stop_cheat_caller_address(nft);
+
+    // Approved spender transfers and approval clears automatically
+    start_cheat_caller_address(nft, bob());
+    nft_d(nft).transfer_from(alice(), bob(), token);
+    assert(nft_d(nft).owner_of(token) == bob(), 'transferred');
+    assert(nft_d(nft).get_approved(token) == addr(0), 'approval cleared');
+    nft_d(nft).safeTransferFrom(bob(), carol(), token, array![].span());
+    assert(nft_d(nft).ownerOf(token) == carol(), 'second hop camel');
 
     // token ids outside felt252 / ContractAddress range
     let max: u256 = core::num::traits::Bounded::MAX;
@@ -1559,8 +1601,8 @@ fn adv_showcase_erc721_soulbound_and_unlock_rules() {
 #[test]
 fn info_testnet_offset_bypasses_showcase_soulbound() {
     // [INFO][TESTNET-ONLY] mint_showcase uses the owner's private day offset, so a player can
-    // self-advance 50 days, mint, and trade the Showcase on real Day 1. Remove for mainnet.
-    let c = deploy_default();
+    // self-advance 50 days, mint, and trade the ShowcaseNFT on real Day 1. Remove for mainnet.
+    let (c, nft, _) = deploy_stack_with_roots(vec_evm_root(), 0);
     let token: u256 = {
         let f: felt252 = alice().into();
         f.into()
@@ -1569,7 +1611,9 @@ fn info_testnet_offset_bypasses_showcase_soulbound() {
     d(c).claim_daily_faucet();
     d(c).testnet_advance_days(50);
     d(c).mint_showcase();
-    d(c).transfer_showcase(bob(), token);
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(nft, alice());
+    nft_d(nft).transfer_from(alice(), bob(), token);
     assert(d(c).owner_of_showcase(token) == bob(), 'soulbound bypassed on day 1');
     let (_, _, real_day, _) = d(c).get_season_info();
     assert(real_day == 1, 'real day 1');
@@ -1690,11 +1734,18 @@ fn adv_admin_setters_owner_only() {
 #[test]
 #[feature("safe_dispatcher")]
 fn adv_starter_reward_caps_zero_owner_and_two_step_ownership() {
-    // [REGRESSION L-02] Zero owner rejected, invalid VRF pubkey rejected, starter rewards capped, two-step ownership handover.
+    // [REGRESSION L-02] Zero owner / renderer rejected, invalid VRF pubkey rejected, starter rewards capped, two-step ownership handover.
+    let (_, _, renderer) = deploy_stack_with_roots(0, 0);
     let class = declare("LootShowcase").unwrap().contract_class();
-    let zero_calldata = array![0, SEASON_START.into(), 0, 0, VRF_PK_X, VRF_PK_Y];
+    let zero_calldata = array![0, SEASON_START.into(), 0, 0, VRF_PK_X, VRF_PK_Y, renderer.into()];
     assert(class.deploy(@zero_calldata).is_err(), 'zero owner accepted');
-    let bad_vrf_calldata = array![owner().into(), SEASON_START.into(), 0, 0, 0, 0];
+    let zero_renderer_calldata = array![
+        owner().into(), SEASON_START.into(), 0, 0, VRF_PK_X, VRF_PK_Y, 0,
+    ];
+    assert(class.deploy(@zero_renderer_calldata).is_err(), 'zero renderer accepted');
+    let bad_vrf_calldata = array![
+        owner().into(), SEASON_START.into(), 0, 0, 0, 0, renderer.into(),
+    ];
     assert(class.deploy(@bad_vrf_calldata).is_err(), 'zero vrf pk accepted');
 
     let c = deploy_default();
@@ -2260,6 +2311,257 @@ fn fuzz_commit_open_packs_type_bias_validation(pack_type: u8, bias: u8) {
             assert(raw(c, stash_slot(alice())) == before, 'stash leaked');
         },
     }
+}
+
+// =====================================================================================
+// H. Marketplace Compliance (L-03): SRC-5, Batch Transfers, Receiver Checks & Renderer Freeze
+// =====================================================================================
+
+#[starknet::interface]
+pub trait IMockReceiverAdmin<T> {
+    fn configure_receiver(
+        ref self: T,
+        mode: u8, // 0 = good receiver, 1 = SRC6-only account, 2 = bad contract, 3 = reenter ERC1155, 4 = reenter ERC721
+        target: ContractAddress,
+    );
+}
+
+#[starknet::contract]
+mod MockMarketplaceReceiver {
+    use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
+    use loot_showcase::showcase_nft::{IShowcaseNFTDispatcher, IShowcaseNFTDispatcherTrait};
+    use loot_showcase::standards::{
+        IERC1155_RECEIVER_ID, IERC721_RECEIVER_ID, ISRC5_ID, ISRC6_ID,
+    };
+    use starknet::ContractAddress;
+    use starknet::storage::{StoragePointerReadAccess, StoragePointerWriteAccess};
+    use super::IMockReceiverAdmin;
+
+    #[storage]
+    struct Storage {
+        mode: u8,
+        target: ContractAddress,
+    }
+
+    #[abi(embed_v0)]
+    impl AdminImpl of IMockReceiverAdmin<ContractState> {
+        fn configure_receiver(ref self: ContractState, mode: u8, target: ContractAddress) {
+            self.mode.write(mode);
+            self.target.write(target);
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl Src5Impl of loot_showcase::standards::ISRC5<ContractState> {
+        fn supports_interface(self: @ContractState, interface_id: felt252) -> bool {
+            let m = self.mode.read();
+            if interface_id == ISRC5_ID {
+                return true;
+            }
+            if m == 1 {
+                return interface_id == ISRC6_ID;
+            }
+            if m == 2 {
+                return false;
+            }
+            interface_id == IERC1155_RECEIVER_ID || interface_id == IERC721_RECEIVER_ID
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl Recv1155Impl of loot_showcase::standards::IERC1155Receiver<ContractState> {
+        fn on_erc1155_received(
+            ref self: ContractState,
+            operator: ContractAddress,
+            from: ContractAddress,
+            token_id: u256,
+            value: u256,
+            data: Span<felt252>,
+        ) -> felt252 {
+            let _ = (operator, from, data);
+            if self.mode.read() == 3 {
+                ILootShowcaseDispatcher { contract_address: self.target.read() }
+                    .safe_transfer_from(
+                        starknet::get_contract_address(), from, token_id, value, array![].span(),
+                    );
+            }
+            IERC1155_RECEIVER_ID
+        }
+
+        fn on_erc1155_batch_received(
+            ref self: ContractState,
+            operator: ContractAddress,
+            from: ContractAddress,
+            token_ids: Span<u256>,
+            values: Span<u256>,
+            data: Span<felt252>,
+        ) -> felt252 {
+            let _ = (operator, from, token_ids, values, data);
+            IERC1155_RECEIVER_ID
+        }
+    }
+
+    #[abi(embed_v0)]
+    impl Recv721Impl of loot_showcase::standards::IERC721Receiver<ContractState> {
+        fn on_erc721_received(
+            ref self: ContractState,
+            operator: ContractAddress,
+            from: ContractAddress,
+            token_id: u256,
+            data: Span<felt252>,
+        ) -> felt252 {
+            let _ = (operator, data);
+            if self.mode.read() == 4 {
+                IShowcaseNFTDispatcher { contract_address: self.target.read() }
+                    .transfer_from(starknet::get_contract_address(), from, token_id);
+            }
+            IERC721_RECEIVER_ID
+        }
+    }
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_src5_and_erc1155_erc721_marketplace_compliance() {
+    let (c, nft, renderer) = deploy_stack_with_roots(0, 0);
+    // SRC-5 verification
+    assert(d(c).supports_interface(ISRC5_ID), 'game src5');
+    assert(d(c).supports_interface(IERC1155_ID), 'game erc1155');
+    assert(d(c).supports_interface(IERC1155_METADATA_URI_ID), 'game erc1155 uri');
+    assert(!d(c).supports_interface(IERC721_ID), 'game not erc721');
+    assert(!d(c).supports_interface(0x1234), 'game bogus id');
+
+    assert(nft_d(nft).supports_interface(ISRC5_ID), 'nft src5');
+    assert(nft_d(nft).supports_interface(IERC721_ID), 'nft erc721');
+    assert(nft_d(nft).supports_interface(IERC721_METADATA_ID), 'nft erc721 meta');
+    assert(!nft_d(nft).supports_interface(IERC1155_ID), 'nft not erc1155');
+    assert(!nft_d(nft).supports_interface(0x1234), 'nft bogus id');
+
+    // ShowcaseNFT mint_from_game strictly locked to game contract
+    start_cheat_caller_address(nft, alice());
+    assert_err(nft_sd(nft).mint_from_game(alice(), 1), 'Only game contract');
+    stop_cheat_caller_address(nft);
+
+    // set_showcase_nft is write-once and owner-only
+    start_cheat_caller_address(c, alice());
+    assert_err(sd(c).set_showcase_nft(alice()), 'Only owner');
+    assert_err(sd(c).set_svg_renderer(alice()), 'Only owner');
+    assert_err(sd(c).freeze_svg_renderer(), 'Only owner');
+    stop_cheat_caller_address(c);
+    start_cheat_caller_address(c, owner());
+    assert_err(sd(c).set_showcase_nft(bob()), 'Showcase NFT already set');
+    assert_err(sd(c).set_svg_renderer(addr(0)), 'Invalid renderer address');
+    d(c).set_svg_renderer(renderer);
+    assert(!d(c).is_svg_renderer_frozen(), 'not frozen yet');
+    d(c).freeze_svg_renderer();
+    assert(d(c).is_svg_renderer_frozen(), 'frozen');
+    assert_err(sd(c).set_svg_renderer(renderer), 'Renderer permanently frozen');
+    assert_err(sd(c).freeze_svg_renderer(), 'Renderer permanently frozen');
+    stop_cheat_caller_address(c);
+
+    // ERC-1155 safe_batch_transfer_from bounds, atomicity & camelCase parity
+    seed_badge(c, alice(), T5_P0_S0, 4);
+    seed_badge(c, alice(), T5_P1_S0, 2);
+    let e: Array<felt252> = array![];
+    start_cheat_caller_address(c, alice());
+    assert_err(
+        sd(c)
+            .safe_batch_transfer_from(
+                alice(), bob(), array![T5_P0_S0.into()].span(), array![].span(), e.span(),
+            ),
+        'Length mismatch',
+    );
+    assert_err(
+        sd(c)
+            .safe_batch_transfer_from(
+                alice(),
+                bob(),
+                array![T5_P0_S0.into(), T5_P1_S0.into()].span(),
+                array![1, 3].span(),
+                e.span(),
+            ),
+        'Insufficient badge balance',
+    );
+    assert(bal(c, alice(), T5_P0_S0) == 4 && bal(c, bob(), T5_P0_S0) == 0, 'batch atomic');
+
+    d(c)
+        .safeBatchTransferFrom(
+            alice(),
+            bob(),
+            array![T5_P0_S0.into(), T5_P1_S0.into()].span(),
+            array![2, 1].span(),
+            e.span(),
+        );
+    let batch_bals = d(c)
+        .balanceOfBatch(
+            array![bob(), bob()].span(), array![T5_P0_S0.into(), T5_P1_S0.into()].span(),
+        );
+    assert(*batch_bals.at(0) == 2 && *batch_bals.at(1) == 1, 'batch bals');
+    assert(d(c).balanceOf(alice(), T5_P0_S0.into()) == 2, 'alice remaining');
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn adv_erc1155_and_erc721_receiver_checks_and_reentrancy() {
+    let (c, nft, _) = deploy_stack_with_roots(0, 0);
+    let rcls = declare("MockMarketplaceReceiver").unwrap().contract_class();
+    let (recv, _) = rcls.deploy(@array![]).unwrap();
+    let radmin = IMockReceiverAdminDispatcher { contract_address: recv };
+
+    seed_badge(c, alice(), T5_P0_S0, 5);
+    let e: Array<felt252> = array![];
+
+    // Mode 0: Good ERC1155/ERC721 receiver succeeds
+    radmin.configure_receiver(0, c);
+    start_cheat_caller_address(c, alice());
+    d(c).safe_transfer_from(alice(), recv, T5_P0_S0.into(), 1, e.span());
+    d(c)
+        .safe_batch_transfer_from(
+            alice(), recv, array![T5_P0_S0.into()].span(), array![1].span(), e.span(),
+        );
+
+    // Mode 1: SRC6 smart account without receiver interface succeeds
+    radmin.configure_receiver(1, c);
+    d(c).safe_transfer_from(alice(), recv, T5_P0_S0.into(), 1, e.span());
+
+    // Mode 2: Non-receiver / non-SRC6 contract reverts
+    radmin.configure_receiver(2, c);
+    assert_err(
+        sd(c).safe_transfer_from(alice(), recv, T5_P0_S0.into(), 1, e.span()),
+        'ERC1155: invalid receiver',
+    );
+    assert_err(
+        sd(c)
+            .safe_batch_transfer_from(
+                alice(), recv, array![T5_P0_S0.into()].span(), array![1].span(), e.span(),
+            ),
+        'ERC1155: invalid receiver',
+    );
+
+    // Mode 3: Reentrant ERC1155 receiver blocked by ReentrancyGuard
+    radmin.configure_receiver(3, c);
+    assert_err_any(sd(c).safe_transfer_from(alice(), recv, T5_P0_S0.into(), 1, e.span()));
+
+    // Mint ShowcaseNFT on Day 50 and test ERC-721 receiver checks & reentrancy
+    let end = SEASON_START + SEASON_DURATION_SECS;
+    start_cheat_block_timestamp(c, end);
+    d(c).mint_showcase();
+    stop_cheat_caller_address(c);
+    let token: u256 = {
+        let f: felt252 = alice().into();
+        f.into()
+    };
+
+    start_cheat_caller_address(nft, alice());
+    radmin.configure_receiver(2, nft);
+    assert_err(
+        nft_sd(nft).safe_transfer_from(alice(), recv, token, e.span()), 'ERC721: invalid receiver',
+    );
+    radmin.configure_receiver(4, nft);
+    assert_err_any(nft_sd(nft).safe_transfer_from(alice(), recv, token, e.span()));
+    radmin.configure_receiver(0, nft);
+    nft_d(nft).safe_transfer_from(alice(), recv, token, e.span());
+    assert(nft_d(nft).owner_of(token) == recv, 'good erc721 receiver');
 }
 
 #[test]

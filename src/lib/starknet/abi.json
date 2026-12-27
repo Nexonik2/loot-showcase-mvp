@@ -5,6 +5,108 @@
     "interface_name": "loot_showcase::loot_showcase::ILootShowcase"
   },
   {
+    "type": "enum",
+    "name": "core::bool",
+    "variants": [
+      {
+        "name": "False",
+        "type": "()"
+      },
+      {
+        "name": "True",
+        "type": "()"
+      }
+    ]
+  },
+  {
+    "type": "struct",
+    "name": "core::byte_array::ByteArray",
+    "members": [
+      {
+        "name": "data",
+        "type": "core::array::Array::<core::bytes_31::bytes31>"
+      },
+      {
+        "name": "pending_word",
+        "type": "core::felt252"
+      },
+      {
+        "name": "pending_word_len",
+        "type": "core::internal::bounded_int::BoundedInt::<0, 30>"
+      }
+    ]
+  },
+  {
+    "type": "struct",
+    "name": "core::integer::u256",
+    "members": [
+      {
+        "name": "low",
+        "type": "core::integer::u128"
+      },
+      {
+        "name": "high",
+        "type": "core::integer::u128"
+      }
+    ]
+  },
+  {
+    "type": "struct",
+    "name": "loot_showcase::types::ShowcaseSlot",
+    "members": [
+      {
+        "name": "tier",
+        "type": "core::integer::u8"
+      },
+      {
+        "name": "project",
+        "type": "core::integer::u8"
+      },
+      {
+        "name": "shape",
+        "type": "core::integer::u8"
+      }
+    ]
+  },
+  {
+    "type": "struct",
+    "name": "loot_showcase::types::ShowcaseGrid",
+    "members": [
+      {
+        "name": "slot1",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      },
+      {
+        "name": "slot2",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      },
+      {
+        "name": "slot3",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      },
+      {
+        "name": "slot4",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      },
+      {
+        "name": "slot5",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      },
+      {
+        "name": "slot6",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      },
+      {
+        "name": "slot7",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      },
+      {
+        "name": "slot8",
+        "type": "loot_showcase::types::ShowcaseSlot"
+      }
+    ]
+  },
+  {
     "type": "struct",
     "name": "loot_showcase::types::PendingPackCommit",
     "members": [
@@ -67,20 +169,6 @@
     ]
   },
   {
-    "type": "enum",
-    "name": "core::bool",
-    "variants": [
-      {
-        "name": "False",
-        "type": "()"
-      },
-      {
-        "name": "True",
-        "type": "()"
-      }
-    ]
-  },
-  {
     "type": "struct",
     "name": "loot_showcase::types::PlayerState",
     "members": [
@@ -123,62 +211,6 @@
       {
         "name": "starknet_aligned",
         "type": "core::bool"
-      }
-    ]
-  },
-  {
-    "type": "struct",
-    "name": "loot_showcase::types::ShowcaseSlot",
-    "members": [
-      {
-        "name": "tier",
-        "type": "core::integer::u8"
-      },
-      {
-        "name": "project",
-        "type": "core::integer::u8"
-      },
-      {
-        "name": "shape",
-        "type": "core::integer::u8"
-      }
-    ]
-  },
-  {
-    "type": "struct",
-    "name": "loot_showcase::types::ShowcaseGrid",
-    "members": [
-      {
-        "name": "slot1",
-        "type": "loot_showcase::types::ShowcaseSlot"
-      },
-      {
-        "name": "slot2",
-        "type": "loot_showcase::types::ShowcaseSlot"
-      },
-      {
-        "name": "slot3",
-        "type": "loot_showcase::types::ShowcaseSlot"
-      },
-      {
-        "name": "slot4",
-        "type": "loot_showcase::types::ShowcaseSlot"
-      },
-      {
-        "name": "slot5",
-        "type": "loot_showcase::types::ShowcaseSlot"
-      },
-      {
-        "name": "slot6",
-        "type": "loot_showcase::types::ShowcaseSlot"
-      },
-      {
-        "name": "slot7",
-        "type": "loot_showcase::types::ShowcaseSlot"
-      },
-      {
-        "name": "slot8",
-        "type": "loot_showcase::types::ShowcaseSlot"
       }
     ]
   },
@@ -239,20 +271,6 @@
       {
         "name": "showcase_owner",
         "type": "core::starknet::contract_address::ContractAddress"
-      }
-    ]
-  },
-  {
-    "type": "struct",
-    "name": "core::integer::u256",
-    "members": [
-      {
-        "name": "low",
-        "type": "core::integer::u128"
-      },
-      {
-        "name": "high",
-        "type": "core::integer::u128"
       }
     ]
   },
@@ -322,6 +340,109 @@
     "type": "interface",
     "name": "loot_showcase::loot_showcase::ILootShowcase",
     "items": [
+      {
+        "type": "function",
+        "name": "supports_interface",
+        "inputs": [
+          {
+            "name": "interface_id",
+            "type": "core::felt252"
+          }
+        ],
+        "outputs": [
+          {
+            "type": "core::bool"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "name",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::byte_array::ByteArray"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "symbol",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::byte_array::ByteArray"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "uri",
+        "inputs": [
+          {
+            "name": "token_id",
+            "type": "core::integer::u256"
+          }
+        ],
+        "outputs": [
+          {
+            "type": "core::byte_array::ByteArray"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "get_svg_renderer",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "is_svg_renderer_frozen",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::bool"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "get_showcase_nft",
+        "inputs": [],
+        "outputs": [
+          {
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "get_showcase_render_data",
+        "inputs": [
+          {
+            "name": "player",
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "outputs": [
+          {
+            "type": "(loot_showcase::types::ShowcaseGrid, core::integer::u64, core::bool, core::starknet::contract_address::ContractAddress)"
+          }
+        ],
+        "state_mutability": "view"
+      },
       {
         "type": "function",
         "name": "get_season_info",
@@ -535,7 +656,7 @@
         ],
         "outputs": [
           {
-            "type": "core::array::Array::<core::integer::u256>"
+            "type": "core::array::Span::<core::integer::u256>"
           }
         ],
         "state_mutability": "view"
@@ -606,6 +727,166 @@
       },
       {
         "type": "function",
+        "name": "safe_batch_transfer_from",
+        "inputs": [
+          {
+            "name": "from",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "to",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "ids",
+            "type": "core::array::Span::<core::integer::u256>"
+          },
+          {
+            "name": "values",
+            "type": "core::array::Span::<core::integer::u256>"
+          },
+          {
+            "name": "data",
+            "type": "core::array::Span::<core::felt252>"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "balanceOf",
+        "inputs": [
+          {
+            "name": "account",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "tokenId",
+            "type": "core::integer::u256"
+          }
+        ],
+        "outputs": [
+          {
+            "type": "core::integer::u256"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "balanceOfBatch",
+        "inputs": [
+          {
+            "name": "accounts",
+            "type": "core::array::Span::<core::starknet::contract_address::ContractAddress>"
+          },
+          {
+            "name": "tokenIds",
+            "type": "core::array::Span::<core::integer::u256>"
+          }
+        ],
+        "outputs": [
+          {
+            "type": "core::array::Span::<core::integer::u256>"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "isApprovedForAll",
+        "inputs": [
+          {
+            "name": "owner",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "operator",
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "outputs": [
+          {
+            "type": "core::bool"
+          }
+        ],
+        "state_mutability": "view"
+      },
+      {
+        "type": "function",
+        "name": "setApprovalForAll",
+        "inputs": [
+          {
+            "name": "operator",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "approved",
+            "type": "core::bool"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "safeTransferFrom",
+        "inputs": [
+          {
+            "name": "from",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "to",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "tokenId",
+            "type": "core::integer::u256"
+          },
+          {
+            "name": "value",
+            "type": "core::integer::u256"
+          },
+          {
+            "name": "data",
+            "type": "core::array::Span::<core::felt252>"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "safeBatchTransferFrom",
+        "inputs": [
+          {
+            "name": "from",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "to",
+            "type": "core::starknet::contract_address::ContractAddress"
+          },
+          {
+            "name": "tokenIds",
+            "type": "core::array::Span::<core::integer::u256>"
+          },
+          {
+            "name": "values",
+            "type": "core::array::Span::<core::integer::u256>"
+          },
+          {
+            "name": "data",
+            "type": "core::array::Span::<core::felt252>"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
         "name": "owner_of_showcase",
         "inputs": [
           {
@@ -619,22 +900,6 @@
           }
         ],
         "state_mutability": "view"
-      },
-      {
-        "type": "function",
-        "name": "transfer_showcase",
-        "inputs": [
-          {
-            "name": "to",
-            "type": "core::starknet::contract_address::ContractAddress"
-          },
-          {
-            "name": "token_id",
-            "type": "core::integer::u256"
-          }
-        ],
-        "outputs": [],
-        "state_mutability": "external"
       },
       {
         "type": "function",
@@ -996,6 +1261,37 @@
       },
       {
         "type": "function",
+        "name": "set_showcase_nft",
+        "inputs": [
+          {
+            "name": "nft_address",
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "set_svg_renderer",
+        "inputs": [
+          {
+            "name": "new_renderer",
+            "type": "core::starknet::contract_address::ContractAddress"
+          }
+        ],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
+        "name": "freeze_svg_renderer",
+        "inputs": [],
+        "outputs": [],
+        "state_mutability": "external"
+      },
+      {
+        "type": "function",
         "name": "transfer_ownership",
         "inputs": [
           {
@@ -1054,6 +1350,10 @@
       {
         "name": "vrf_public_key_y",
         "type": "core::felt252"
+      },
+      {
+        "name": "svg_renderer",
+        "type": "core::starknet::contract_address::ContractAddress"
       }
     ]
   },
@@ -1374,7 +1674,7 @@
   },
   {
     "type": "event",
-    "name": "loot_showcase::loot_showcase::LootShowcase::BadgeTransferSingle",
+    "name": "loot_showcase::loot_showcase::LootShowcase::TransferSingle",
     "kind": "struct",
     "members": [
       {
@@ -1400,6 +1700,38 @@
       {
         "name": "value",
         "type": "core::integer::u256",
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::TransferBatch",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "operator",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "from",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "to",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "key"
+      },
+      {
+        "name": "ids",
+        "type": "core::array::Span::<core::integer::u256>",
+        "kind": "data"
+      },
+      {
+        "name": "values",
+        "type": "core::array::Span::<core::integer::u256>",
         "kind": "data"
       }
     ]
@@ -1467,22 +1799,41 @@
   },
   {
     "type": "event",
-    "name": "loot_showcase::loot_showcase::LootShowcase::ShowcaseTransferred",
+    "name": "loot_showcase::loot_showcase::LootShowcase::ShowcaseNftSet",
     "kind": "struct",
     "members": [
       {
-        "name": "from",
+        "name": "nft_address",
         "type": "core::starknet::contract_address::ContractAddress",
-        "kind": "key"
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::SvgRendererUpdated",
+    "kind": "struct",
+    "members": [
+      {
+        "name": "old_renderer",
+        "type": "core::starknet::contract_address::ContractAddress",
+        "kind": "data"
       },
       {
-        "name": "to",
+        "name": "new_renderer",
         "type": "core::starknet::contract_address::ContractAddress",
-        "kind": "key"
-      },
+        "kind": "data"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "loot_showcase::loot_showcase::LootShowcase::SvgRendererFrozen",
+    "kind": "struct",
+    "members": [
       {
-        "name": "token_id",
-        "type": "core::integer::u256",
+        "name": "renderer",
+        "type": "core::starknet::contract_address::ContractAddress",
         "kind": "data"
       }
     ]
@@ -1648,8 +1999,13 @@
         "kind": "nested"
       },
       {
-        "name": "BadgeTransferSingle",
-        "type": "loot_showcase::loot_showcase::LootShowcase::BadgeTransferSingle",
+        "name": "TransferSingle",
+        "type": "loot_showcase::loot_showcase::LootShowcase::TransferSingle",
+        "kind": "nested"
+      },
+      {
+        "name": "TransferBatch",
+        "type": "loot_showcase::loot_showcase::LootShowcase::TransferBatch",
         "kind": "nested"
       },
       {
@@ -1668,8 +2024,18 @@
         "kind": "nested"
       },
       {
-        "name": "ShowcaseTransferred",
-        "type": "loot_showcase::loot_showcase::LootShowcase::ShowcaseTransferred",
+        "name": "ShowcaseNftSet",
+        "type": "loot_showcase::loot_showcase::LootShowcase::ShowcaseNftSet",
+        "kind": "nested"
+      },
+      {
+        "name": "SvgRendererUpdated",
+        "type": "loot_showcase::loot_showcase::LootShowcase::SvgRendererUpdated",
+        "kind": "nested"
+      },
+      {
+        "name": "SvgRendererFrozen",
+        "type": "loot_showcase::loot_showcase::LootShowcase::SvgRendererFrozen",
         "kind": "nested"
       },
       {

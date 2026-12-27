@@ -8,8 +8,16 @@ use loot_showcase::alignment::{
     compute_starknet_alignment_msg_hash, compute_starknet_eligibility_leaf,
     verify_poseidon_merkle_proof,
 };
+use loot_showcase::base64::encode_base64;
 use loot_showcase::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id};
 use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
+use loot_showcase::showcase_nft::{IShowcaseNFTDispatcher, IShowcaseNFTDispatcherTrait};
+use loot_showcase::standards::{
+    IERC1155_ID, IERC1155_METADATA_URI_ID, IERC721_ID, IERC721_METADATA_ID, ISRC5_ID,
+};
+use loot_showcase::svg_renderer::{
+    IShowcaseSvgRendererDispatcher, IShowcaseSvgRendererDispatcherTrait,
+};
 use loot_showcase::synergy::{calculate_claimable_yield, set_showcase_slot};
 use loot_showcase::types::{
     NONE_BIAS, NUM_BADGE_IDS, PACK_DEGEN, PACK_EXPLORER, PackStash, PackStashStorePacking,
@@ -225,18 +233,42 @@ fn test_merkle_root() -> felt252 {
     sorted_pair_root(leaf0, 0x999999)
 }
 
+fn deploy_full_stack(
+    evm_root: felt252, sn_root: felt252,
+) -> (ILootShowcaseDispatcher, IShowcaseNFTDispatcher, IShowcaseSvgRendererDispatcher) {
+    let renderer_cls = declare("ShowcaseSvgRenderer").unwrap().contract_class();
+    let (renderer_addr, _) = renderer_cls.deploy(@array![]).unwrap();
+
+    let game_cls = declare("LootShowcase").unwrap().contract_class();
+    let calldata: Array<felt252> = array![
+        owner_addr().into(),
+        SEASON_START.into(),
+        evm_root,
+        sn_root,
+        TEST_VRF_PK_X,
+        TEST_VRF_PK_Y,
+        renderer_addr.into(),
+    ];
+    let (game_addr, _) = game_cls.deploy(@calldata).unwrap();
+    cheat_block_timestamp(game_addr, SEASON_START + 100, CheatSpan::Indefinite);
+
+    let nft_cls = declare("ShowcaseNFT").unwrap().contract_class();
+    let (nft_addr, _) = nft_cls.deploy(@array![game_addr.into()]).unwrap();
+
+    let game = ILootShowcaseDispatcher { contract_address: game_addr };
+    cheat_caller_address(game_addr, owner_addr(), CheatSpan::TargetCalls(1));
+    game.set_showcase_nft(nft_addr);
+
+    (
+        game,
+        IShowcaseNFTDispatcher { contract_address: nft_addr },
+        IShowcaseSvgRendererDispatcher { contract_address: renderer_addr },
+    )
+}
+
 fn deploy_showcase_with_roots(evm_root: felt252, sn_root: felt252) -> ILootShowcaseDispatcher {
-    let contract = declare("LootShowcase").unwrap().contract_class();
-    let mut calldata: Array<felt252> = array![];
-    calldata.append(owner_addr().into());
-    calldata.append(SEASON_START.into());
-    calldata.append(evm_root);
-    calldata.append(sn_root);
-    calldata.append(TEST_VRF_PK_X);
-    calldata.append(TEST_VRF_PK_Y);
-    let (contract_address, _) = contract.deploy(@calldata).unwrap();
-    cheat_block_timestamp(contract_address, SEASON_START + 100, CheatSpan::Indefinite);
-    ILootShowcaseDispatcher { contract_address }
+    let (game, _, _) = deploy_full_stack(evm_root, sn_root);
+    game
 }
 
 fn deploy_showcase(root: felt252) -> ILootShowcaseDispatcher {
@@ -752,7 +784,7 @@ fn test_inscribe_rejects_wildcard() {
 
 #[test]
 fn test_day_50_freeze_and_showcase_unlock() {
-    let dispatcher = deploy_showcase(test_merkle_root());
+    let (dispatcher, nft, _) = deploy_full_stack(test_merkle_root(), 0);
     align_test_whale(dispatcher);
 
     let token_id: u256 = {
@@ -761,15 +793,19 @@ fn test_day_50_freeze_and_showcase_unlock() {
     };
     assert!(dispatcher.owner_of_showcase(token_id) == 0.try_into().unwrap(), "Should not be implicitly minted");
 
-    // Warp past Day 50 freeze -> mint_showcase() explicitly mints & unlocks transfer
+    // Warp past Day 50 freeze -> mint_showcase() explicitly mints ShowcaseNFT & unlocks ERC-721 transfer
     cheat_block_timestamp(
         dispatcher.contract_address, SEASON_START + SEASON_DURATION_SECS + 1, CheatSpan::Indefinite,
     );
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(3));
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.mint_showcase();
     assert!(dispatcher.owner_of_showcase(token_id) == player_a(), "Minted owner mismatch");
-    dispatcher.transfer_showcase(player_b(), token_id);
-    assert!(dispatcher.owner_of_showcase(token_id) == player_b(), "Day 50 Showcase transfer failed");
+    assert!(nft.owner_of(token_id) == player_a(), "ERC-721 owner mismatch");
+
+    cheat_caller_address(nft.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    nft.transfer_from(player_a(), player_b(), token_id);
+    assert!(nft.owner_of(token_id) == player_b(), "Day 50 ERC-721 transfer failed");
+    assert!(dispatcher.owner_of_showcase(token_id) == player_b(), "Delegated owner mismatch");
 }
 
 #[test]
@@ -810,7 +846,7 @@ fn test_testnet_advance_days_isolation() {
 
 #[test]
 fn test_testnet_advance_days_day50_unlock() {
-    let dispatcher = deploy_showcase(test_merkle_root());
+    let (dispatcher, nft, _) = deploy_full_stack(test_merkle_root(), 0);
     align_test_whale(dispatcher);
 
     let token_id: u256 = {
@@ -818,15 +854,146 @@ fn test_testnet_advance_days_day50_unlock() {
         f.into()
     };
 
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(3));
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
     dispatcher.testnet_advance_days(50);
     dispatcher.mint_showcase();
-    dispatcher.transfer_showcase(player_b(), token_id);
+
+    cheat_caller_address(nft.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    nft.transfer_from(player_a(), player_b(), token_id);
     assert!(dispatcher.owner_of_showcase(token_id) == player_b(), "Expected unlocked transfer");
 
     cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
     let claimed = dispatcher.claim_daily_faucet();
     assert!(claimed == 165, "player_b should remain active on Day 1");
+}
+
+#[test]
+fn test_base64_rfc4648_and_multiword() {
+    // Classic RFC-4648 Base64 vectors
+    assert!(encode_base64(@"") == "", "b64 empty");
+    assert!(encode_base64(@"f") == "Zg==", "b64 f");
+    assert!(encode_base64(@"fo") == "Zm8=", "b64 fo");
+    assert!(encode_base64(@"foo") == "Zm9v", "b64 foo");
+    assert!(encode_base64(@"foobar") == "Zm9vYmFy", "b64 foobar");
+
+    // Multi-word 31-byte / 93-byte (3-word) streaming boundary vectors
+    assert!(
+        encode_base64(@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcde")
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZQ==",
+        "b64 len 31",
+    );
+    assert!(
+        encode_base64(@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef")
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=",
+        "b64 len 32",
+    );
+    assert!(
+        encode_base64(@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODk=",
+        "b64 len 62",
+    );
+    assert!(
+        encode_base64(
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ABCDEFGHIJKLMNOPQRSTUVWXYZabc",
+        )
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL0FCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJj",
+        "b64 len 93",
+    );
+    assert!(
+        encode_base64(
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ABCDEFGHIJKLMNOPQRSTUVWXYZabcd",
+        )
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL0FCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZA==",
+        "b64 len 94",
+    );
+    assert!(
+        encode_base64(
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ABCDEFGHIJKLMNOPQRSTUVWXYZabcde",
+        )
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL0FCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGU=",
+        "b64 len 95",
+    );
+    assert!(
+        encode_base64(
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef",
+        )
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL0FCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVm",
+        "b64 len 96",
+    );
+    assert!(
+        encode_base64(
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456",
+        )
+            == "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrL0FCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5Ky9BQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWmFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1Ng==",
+        "b64 len 187",
+    );
+}
+
+#[test]
+fn test_onchain_badge_uri_and_src5() {
+    let (game, nft, _renderer) = deploy_full_stack(0, 0);
+    assert!(game.supports_interface(ISRC5_ID), "game src5");
+    assert!(game.supports_interface(IERC1155_ID), "game erc1155");
+    assert!(game.supports_interface(IERC1155_METADATA_URI_ID), "game erc1155 meta");
+    assert!(nft.supports_interface(ISRC5_ID), "nft src5");
+    assert!(nft.supports_interface(IERC721_ID), "nft erc721");
+    assert!(nft.supports_interface(IERC721_METADATA_ID), "nft erc721 meta");
+
+    // Badge URIs (T1 Realms Circle & T5 Wildcard)
+    let badge_uri_0 = game.uri(0);
+    let badge_uri_wc = game.uri(324);
+    assert!(badge_uri_0.len() > 200, "badge uri 0 non-empty");
+    assert!(badge_uri_wc.len() > 200, "badge uri wc non-empty");
+    assert!(
+        badge_uri_0.at(0).unwrap() == 'd'
+            && badge_uri_0.at(22).unwrap() == 'u'
+            && badge_uri_0.at(27).unwrap() == '{',
+        "utf8 json data uri prefix",
+    );
+}
+
+#[test]
+fn test_onchain_showcase_token_uri() {
+    let (_game, _nft, renderer) = deploy_full_stack(0, 0);
+
+    // Full 8-badge Shiny Showcase board render
+    let mut grid = empty_showcase_grid();
+    grid = set_showcase_slot(grid, 1, ShowcaseSlot { tier: 1, project: 0, shape: 0 });
+    grid = set_showcase_slot(grid, 2, ShowcaseSlot { tier: 2, project: 0, shape: 0 });
+    grid = set_showcase_slot(grid, 3, ShowcaseSlot { tier: 3, project: 0, shape: 1 });
+    grid = set_showcase_slot(grid, 4, ShowcaseSlot { tier: 4, project: 3, shape: 1 });
+    grid = set_showcase_slot(grid, 5, ShowcaseSlot { tier: 2, project: 1, shape: 0 });
+    grid = set_showcase_slot(grid, 6, ShowcaseSlot { tier: 3, project: 1, shape: 2 });
+    grid = set_showcase_slot(grid, 7, ShowcaseSlot { tier: 4, project: 7, shape: 2 });
+    grid = set_showcase_slot(grid, 8, ShowcaseSlot { tier: 5, project: 15, shape: 3 });
+
+    let sc_uri = renderer.render_showcase_token_uri(
+        0x123456, grid, calculate_claimable_yield(grid), true,
+    );
+    assert!(sc_uri.len() > 3000, "showcase uri populated");
+    assert!(
+        sc_uri.at(0).unwrap() == 'd'
+            && sc_uri.at(22).unwrap() == 'u'
+            && sc_uri.at(27).unwrap() == '{',
+        "showcase utf8 json data uri prefix",
+    );
+}
+
+#[test]
+fn test_showcase_nft_token_uri_delegation() {
+    let (game, nft, _renderer) = deploy_full_stack(0, 0);
+    cheat_caller_address(game.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    game.testnet_advance_days(50);
+    game.mint_showcase();
+    let token_id: u256 = {
+        let f: felt252 = player_a().into();
+        f.into()
+    };
+    let nft_uri = nft.token_uri(token_id);
+    let nft_uri_camel = nft.tokenURI(token_id);
+    assert!(nft_uri.len() > 1000, "nft token_uri populated");
+    assert!(nft_uri == nft_uri_camel, "tokenURI alias matches token_uri");
+    assert!(nft_uri.at(27).unwrap() == '{', "nft uri utf8 json prefix");
 }
 
 #[test]

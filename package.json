@@ -18,6 +18,7 @@
     "eligibility:pipeline": "npm --prefix indexer run index:all && npm run merkle:generate",
     "sepolia:set-root": "node scripts/set-merkle-root.mjs",
     "sepolia:deploy-qa-sn": "node scripts/deploy-qa-starknet-wallets.mjs",
+    "svg:sync": "node scripts/sync-cairo-svg.mjs",
     "deploy:sepolia": "node scripts/deploy-sepolia.mjs"
   },
   "dependencies": {
