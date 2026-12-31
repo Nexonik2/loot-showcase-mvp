@@ -20,7 +20,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { CONTROL_THEMES, SURFACE_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 import { useChainStore } from '@/store/useChainStore';
-import { STARKNET_CONFIG, isContractConfigured, isPaymasterConfigured } from '@/lib/starknet/config';
+import { STARKNET_CONFIG, isBadgeSwapConfigured, isContractConfigured, isPaymasterConfigured } from '@/lib/starknet/config';
 import {
   QA_TEST_WALLETS,
   formatStrkBalance,
@@ -461,6 +461,7 @@ export default function StarknetWalletModal({ isOpen, onClose }: StarknetWalletM
                 <Button
                   type="button"
                   size="sm"
+                  variant="ghost"
                   disabled={isBusy || (!sponsoredActive && strkWei === 0n)}
                   onClick={() => void deploySessionAccount()}
                   className={`h-8 text-xs font-bold rounded-lg ${
@@ -709,6 +710,7 @@ export default function StarknetWalletModal({ isOpen, onClose }: StarknetWalletM
                         <Button
                           type="button"
                           size="sm"
+                          variant="ghost"
                           disabled={isBusy || (!sponsoredActive && !isSessionDeployed) || !contractReady}
                           onClick={() => void alignStarknetWallet()}
                           className={`h-7 text-[11px] font-bold rounded-lg ${
@@ -756,6 +758,21 @@ export default function StarknetWalletModal({ isOpen, onClose }: StarknetWalletM
                 <span className="text-[11px] text-amber-300 font-medium">Awaiting Sepolia Deploy</span>
               )}
             </div>
+
+            {isBadgeSwapConfigured() && (
+              <div className="flex items-center justify-between gap-2">
+                <span className={TYPOGRAPHY_THEMES.microLabel}>BadgeSwap Trade Hub</span>
+                <a
+                  href={`${STARKNET_CONFIG.VOYAGER_BASE_URL}/contract/${STARKNET_CONFIG.badgeSwapAddress}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-sky-400 hover:underline"
+                >
+                  <span>{truncateAddress(STARKNET_CONFIG.badgeSwapAddress)}</span>
+                  <ExternalLink size={11} />
+                </a>
+              </div>
+            )}
 
             {!contractReady && STARKNET_CONFIG.deployerAddress && (
               <div className="text-[10px] text-neutral-400 leading-relaxed">

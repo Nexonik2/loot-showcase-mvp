@@ -14,6 +14,8 @@ interface DeploymentConfig {
   showcaseNftClassHash?: string;
   svgRendererAddress?: string;
   svgRendererClassHash?: string;
+  badgeSwapAddress?: string;
+  badgeSwapClassHash?: string;
   seasonStartTimestamp: number;
   eligibilityMerkleRoot: string;
   starknetEligibilityMerkleRoot?: string;
@@ -44,6 +46,11 @@ const envShowcaseNftAddress =
 const envSvgRendererAddress =
   typeof import.meta !== 'undefined' && import.meta.env?.VITE_SVG_RENDERER_ADDRESS
     ? String(import.meta.env.VITE_SVG_RENDERER_ADDRESS).trim()
+    : '';
+
+const envBadgeSwapAddress =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_BADGE_SWAP_ADDRESS
+    ? String(import.meta.env.VITE_BADGE_SWAP_ADDRESS).trim()
     : '';
 
 const envPaymasterApiKey =
@@ -77,6 +84,7 @@ export const STARKNET_CONFIG = {
   contractAddress: envContractAddress || deployment.contractAddress || '',
   showcaseNftAddress: envShowcaseNftAddress || deployment.showcaseNftAddress || '',
   svgRendererAddress: envSvgRendererAddress || deployment.svgRendererAddress || '',
+  badgeSwapAddress: envBadgeSwapAddress || deployment.badgeSwapAddress || '',
   ozAccountClassHash:
     deployment.ozAccountClassHash ||
     '0x05b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564',
@@ -136,5 +144,10 @@ export function getPaymasterRpc(): PaymasterRpc | null {
 
 export function isContractConfigured(): boolean {
   const addr = STARKNET_CONFIG.contractAddress.trim();
+  return /^0x[0-9a-fA-F]{1,64}$/.test(addr) && BigInt(addr) !== 0n;
+}
+
+export function isBadgeSwapConfigured(): boolean {
+  const addr = STARKNET_CONFIG.badgeSwapAddress.trim();
   return /^0x[0-9a-fA-F]{1,64}$/.test(addr) && BigInt(addr) !== 0n;
 }

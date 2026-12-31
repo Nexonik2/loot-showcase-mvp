@@ -63,10 +63,11 @@ import {
   parseForgedBadgesFromReceipt,
   parseOpenedBadgesFromReceipt,
   parsePackCommitFromReceipt,
+  type ContractCallSpec,
   type ExecutionModeOptions,
   type TxExecutionResult,
 } from '@/lib/starknet/onchainAdapter';
-import { StarknetTxQueue } from '@/lib/starknet/txQueue';
+import { StarknetTxQueue, type ReceiptParseContext } from '@/lib/starknet/txQueue';
 import {
   STARKNET_QA_WALLETS,
   connectInjectedStarknetWallet,
@@ -412,6 +413,8 @@ export interface ChainState {
   isEvmAligned: boolean;
   isStarknetAligned: boolean;
   isShowcaseMinted: boolean;
+  isPostSeason: boolean;
+  postSeasonWallets: Record<string, boolean>;
   linkedStarknetWallet: string | null;
   linkedStarknetWalletKind: 'injected' | 'qa' | null;
   linkedStarknetWalletName: string | null;
@@ -480,6 +483,14 @@ export interface ChainState {
   onchainMintShowcase: () => Promise<boolean>;
   onchainTestnetAdvanceDays: (days: number) => Promise<boolean>;
   recoverPendingCommit: (kind: VrfCommitKind) => Promise<Badge[] | null>;
+  executeQueuedCalls: <T = TxExecutionResult>(action: {
+    id: string;
+    label: string;
+    calls: ContractCallSpec[];
+    coalesce?: boolean;
+    parseReceipt?: (ctx: ReceiptParseContext) => Promise<T> | T;
+    onSettled?: (result: T, meta: TxExecutionResult) => void;
+  }) => Promise<T>;
 }
 
 let txQueueInstance: StarknetTxQueue | null = null;
@@ -615,6 +626,8 @@ export const useChainStore = create<ChainState>()(
       isEvmAligned: false,
       isStarknetAligned: false,
       isShowcaseMinted: false,
+      isPostSeason: false,
+      postSeasonWallets: {},
       linkedStarknetWallet: null,
       linkedStarknetWalletKind: null,
       linkedStarknetWalletName: null,
@@ -847,19 +860,30 @@ export const useChainStore = create<ChainState>()(
 
           if (get().mode === 'sepolia' && isContractConfigured()) {
             const payload = await fetchOnchainPlayerData(starknetAddress);
-            set((state) => ({
-              isAligned: payload.aligned,
-              isEvmAligned: payload.evmAligned,
-              isStarknetAligned: payload.starknetAligned,
-              isShowcaseMinted: payload.showcaseMinted,
-              holderMultBps: payload.holderMultBps,
-              pendingPackCommit: payload.pendingPackCommit,
-              pendingForgeCommit: payload.pendingForgeCommit,
-              sepoliaTutorialProgress: mergeSepoliaTutorialFromPayload(
-                { ...DEFAULT_TUTORIAL_PROGRESS, ...state.sepoliaTutorialProgress },
-                payload
-              ),
-            }));
+            const globalPostSeason =
+              STARKNET_CONFIG.seasonStartTimestamp > 0 &&
+              Math.floor(Date.now() / 1000) >= STARKNET_CONFIG.seasonStartTimestamp + 50 * 86400;
+            const addrKey = starknetAddress.toLowerCase();
+            set((state) => {
+              const postSeasonActive =
+                globalPostSeason ||
+                payload.showcaseMinted ||
+                Boolean(state.postSeasonWallets[addrKey]);
+              return {
+                isAligned: payload.aligned,
+                isEvmAligned: payload.evmAligned,
+                isStarknetAligned: payload.starknetAligned,
+                isShowcaseMinted: payload.showcaseMinted,
+                isPostSeason: postSeasonActive,
+                holderMultBps: payload.holderMultBps,
+                pendingPackCommit: payload.pendingPackCommit,
+                pendingForgeCommit: payload.pendingForgeCommit,
+                sepoliaTutorialProgress: mergeSepoliaTutorialFromPayload(
+                  { ...DEFAULT_TUTORIAL_PROGRESS, ...state.sepoliaTutorialProgress },
+                  payload
+                ),
+              };
+            });
             useShowcaseStore.getState().hydrateFromChain(payload, {
               preserveSelection: opts?.preserveSelection,
               preserveStableBadges: opts?.preserveSelection,
@@ -1659,12 +1683,24 @@ export const useChainStore = create<ChainState>()(
       onchainTestnetAdvanceDays: async (days) => {
         if (!validateGameplayGuard()) return false;
 
+        const prevDay = useShowcaseStore.getState().currentDay;
+        const addrKey = (get().starknetAddress ?? '').toLowerCase();
+        const crossesPostSeason = days >= 50 || prevDay + days > 50;
+
         useShowcaseStore
           .getState()
           .applyOptimisticChainUpdate((state) =>
             computeOptimisticAdvanceDaysState(state, days)
           );
-        set({ lastError: null });
+        set((state) => ({
+          lastError: null,
+          ...(crossesPostSeason && addrKey
+            ? {
+                isPostSeason: true,
+                postSeasonWallets: { ...state.postSeasonWallets, [addrKey]: true },
+              }
+            : {}),
+        }));
 
         void getTxQueue()
           .enqueue({
@@ -1678,6 +1714,20 @@ export const useChainStore = create<ChainState>()(
           });
 
         return true;
+      },
+
+      executeQueuedCalls: async (action) => {
+        if (!validateGameplayGuard()) {
+          throw new Error(get().lastError || 'Wallet is not ready for Starknet transactions.');
+        }
+        return getTxQueue().enqueue({
+          id: action.id,
+          label: action.label,
+          calls: action.calls,
+          coalesce: action.coalesce ?? false,
+          parseReceipt: action.parseReceipt,
+          onSettled: action.onSettled,
+        });
       },
 
       recoverPendingCommit: async (kind) => {
@@ -1815,6 +1865,7 @@ export const useChainStore = create<ChainState>()(
         linkedStarknetWalletName: state.linkedStarknetWalletName,
         qaStarknetWalletIndex: state.qaStarknetWalletIndex,
         paymasterEnabled: state.paymasterEnabled,
+        postSeasonWallets: state.postSeasonWallets,
         sepoliaTutorialDismissed: state.sepoliaTutorialDismissed,
         sepoliaTutorialProgress: state.sepoliaTutorialProgress,
       }),

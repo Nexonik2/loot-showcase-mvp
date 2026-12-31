@@ -1,21 +1,23 @@
 [
   {
-    "label": "SN Whale (2.5x)",
+    "label": "SN Whale (2.0x)",
     "starknetAddress": "0x01900af1fb8dc7c9c95130bdb5737bc62c285955d49f2c66afab96ed53298c93",
-    "multBps": 25000,
-    "starterInk": 600,
+    "multBps": 20000,
+    "starterInk": 750,
     "starterExp": 1,
     "starterAdv": 1,
-    "starterDeg": 1
+    "starterDeg": 2,
+    "score": 1800
   },
   {
-    "label": "SN Veteran (2.0x)",
+    "label": "SN Veteran (1.8x)",
     "starknetAddress": "0x0437ee5cf92b1d4e808a76c10bfb0718bcf2fb4099ce025e25bfe3417aa1e4a5",
-    "multBps": 20000,
+    "multBps": 18000,
     "starterInk": 400,
     "starterExp": 1,
     "starterAdv": 1,
-    "starterDeg": 0
+    "starterDeg": 0,
+    "score": 500
   },
   {
     "label": "SN Explorer (1.5x)",
@@ -24,15 +26,17 @@
     "starterInk": 250,
     "starterExp": 1,
     "starterAdv": 0,
-    "starterDeg": 0
+    "starterDeg": 0,
+    "score": 150
   },
   {
     "label": "SN Initiate (1.2x)",
     "starknetAddress": "0x0235f5b0bcc5db975a2e44cb22a020337b5f5cd4161da3224fd2d7957885d28c",
     "multBps": 12000,
-    "starterInk": 150,
+    "starterInk": 200,
     "starterExp": 1,
     "starterAdv": 0,
-    "starterDeg": 0
+    "starterDeg": 0,
+    "score": 45
   }
 ]

@@ -48,10 +48,11 @@ let SIM_URL = RPC_URL;
 const CONTRACT = deployment.contractAddress;
 const SHOWCASE_NFT = deployment.showcaseNftAddress;
 const SVG_RENDERER = deployment.svgRendererAddress;
+const BADGE_SWAP = deployment.badgeSwapAddress;
 const OZ_CLASS = deployment.ozAccountClassHash;
 
-if (!CONTRACT || !SHOWCASE_NFT || !SVG_RENDERER) {
-  throw new Error('deployment.json is missing contractAddress, showcaseNftAddress, or svgRendererAddress');
+if (!CONTRACT || !SHOWCASE_NFT || !SVG_RENDERER || !BADGE_SWAP) {
+  throw new Error('deployment.json is missing contractAddress, showcaseNftAddress, svgRendererAddress, or badgeSwapAddress');
 }
 
 // Canonical OpenZeppelin Cairo v4.0.1 SRC-5 interface IDs
@@ -304,6 +305,7 @@ async function callContractView(address, entry, calldata = []) {
 const callView = (entry, calldata = []) => callContractView(CONTRACT, entry, calldata);
 const callNftView = (entry, calldata = []) => callContractView(SHOWCASE_NFT, entry, calldata);
 const callRendererView = (entry, calldata = []) => callContractView(SVG_RENDERER, entry, calldata);
+const callSwapView = (entry, calldata = []) => callContractView(BADGE_SWAP, entry, calldata);
 
 function classifyRpcError(err) {
   const text = JSON.stringify(err);
@@ -341,10 +343,11 @@ function record(group, name, outcome, expect, note = '') {
 // Main
 // ---------------------------------------------------------------------------------------------
 async function main() {
-  console.log('LootShowcase Sepolia READ-ONLY defense probe (3-contract stack)');
+  console.log('LootShowcase Sepolia READ-ONLY defense probe (4-contract stack)');
   console.log(`  LootShowcase        ${CONTRACT}`);
   console.log(`  ShowcaseNFT         ${SHOWCASE_NFT}`);
   console.log(`  ShowcaseSvgRenderer ${SVG_RENDERER}`);
+  console.log(`  BadgeSwap           ${BADGE_SWAP}`);
   console.log(`  rpc                 ${RPC_URL}\n`);
 
   // ---- Preflight --------------------------------------------------------------------------
@@ -354,14 +357,16 @@ async function main() {
   const clsGame = (await rpc('starknet_getClassHashAt', { block_id: 'latest', contract_address: CONTRACT })).result;
   const clsNft = (await rpc('starknet_getClassHashAt', { block_id: 'latest', contract_address: SHOWCASE_NFT })).result;
   const clsRen = (await rpc('starknet_getClassHashAt', { block_id: 'latest', contract_address: SVG_RENDERER })).result;
+  const clsSwap = (await rpc('starknet_getClassHashAt', { block_id: 'latest', contract_address: BADGE_SWAP })).result;
   if (BigInt(clsGame) !== BigInt(deployment.classHash)) throw new Error(`LootShowcase class hash drift: ${clsGame}`);
   if (BigInt(clsNft) !== BigInt(deployment.showcaseNftClassHash)) throw new Error(`ShowcaseNFT class hash drift: ${clsNft}`);
   if (BigInt(clsRen) !== BigInt(deployment.svgRendererClassHash)) throw new Error(`ShowcaseSvgRenderer class hash drift: ${clsRen}`);
+  if (BigInt(clsSwap) !== BigInt(deployment.badgeSwapClassHash)) throw new Error(`BadgeSwap class hash drift: ${clsSwap}`);
   const blk = (await rpc('starknet_getBlockWithTxHashes', { block_id: 'latest' })).result;
   const { transactions: _t, ...hdr } = blk;
   header = hdr;
   pinnedBlock = { block_number: hdr.block_number };
-  console.log(`  chain SN_SEPOLIA · spec ${spec} · block ${hdr.block_number} · all 3 class hashes match deployment ✔`);
+  console.log(`  chain SN_SEPOLIA · spec ${spec} · block ${hdr.block_number} · all 4 class hashes match deployment ✔`);
 
   for (const candidate of [SIM_OVERRIDE, RPC_URL, ...SIM_FALLBACKS].filter(Boolean)) {
     try {
@@ -643,9 +648,12 @@ async function main() {
     };
     if (!key) console.log('  (no VITE_AVNU_PAYMASTER_API_KEY — sponsored build calls will be rejected by AVNU auth)');
     record('avnu', 'build claim_daily_faucet (control)', await build([C('claim_daily_faucet')]), { ok: true });
+    record('avnu', 'build set_approval_for_all(BadgeSwap, true)', await build([C('set_approval_for_all', [BADGE_SWAP, 1n])]), { ok: true });
     record('avnu', 'build buy_packs pack_type = 3', await build([C('buy_packs', [3n, 1n])]), { revertAny: true });
     record('avnu', 'build set_eligibility_merkle_root (non-owner)', await build([C('set_eligibility_merkle_root', [1n])]), { revertAny: true });
     record('avnu', 'build forge_batch truncated array', await build([C('forge_batch', [3n, 256n])]), { revertAny: true });
+    record('avnu', 'build BadgeSwap.create_order invalid qty', await build([C('create_order', [0n, 256n, 0n, 1n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revertAny: true });
+    record('avnu', 'build BadgeSwap.fill_order non-existent', await build([C('fill_order', [999999n, 256n, 1n, 1n, 256n], BADGE_SWAP)]), { revertAny: true });
   }
 
   // ---- 9. Live Onchain SVG & Metadata Renderer --------------------------------------------
@@ -691,11 +699,46 @@ async function main() {
     record('svg', 'render_showcase_token_uri (full 8-badge Shiny)', parseErr ? { reverted: true, text: parseErr } : r, { ok: true }, note);
   }
 
+  // ---- 10. BadgeSwap P2P Trade Hub defenses -----------------------------------------------
+  console.log('\n10. BadgeSwap P2P Trade Hub defenses (read-only)');
+  const swapCfg = await callSwapView('get_config', []);
+  record('swap', 'BadgeSwap get_config matches LootShowcase & season bounds', {
+    reverted: swapCfg.reverted || !(
+      BigInt(swapCfg.result[0]) === BigInt(CONTRACT) &&
+      BigInt(swapCfg.result[1]) === startTs &&
+      BigInt(swapCfg.result[2]) === endTs &&
+      BigInt(swapCfg.result[3]) === 20n
+    ),
+    text: swapCfg.text || 'swap config mismatch',
+  }, { ok: true });
+  const missingOrder = await callSwapView('get_order', [999999n]);
+  record('swap', 'get_order(999999) returns STATUS_NONE', {
+    reverted: missingOrder.reverted || BigInt(missingOrder.result?.[missingOrder.result.length - 2] ?? 99) !== 0n,
+    text: missingOrder.text || 'expected STATUS_NONE',
+  }, { ok: true });
+  record('swap', 'get_active_orders(0, 10) view', await callSwapView('get_active_orders', [0n, 10n]), { ok: true });
+  record('swap', 'get_order truncated calldata', await callSwapView('get_order', []), { revert: 'Failed to deserialize' });
+  record('swap', 'create_order invalid badge id (325)', await sim([C('create_order', [0n, 325n, 1n, 1n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Invalid badge id' });
+  record('swap', 'create_order zero offer qty', await sim([C('create_order', [0n, 256n, 0n, 1n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Invalid offer quantity' });
+  record('swap', 'create_order over max offer qty', await sim([C('create_order', [0n, 256n, 1001n, 1n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Invalid offer quantity' });
+  record('swap', 'create_order zero want qty', await sim([C('create_order', [0n, 256n, 1n, 0n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Invalid want quantity' });
+  record('swap', 'create_order 0 want rules', await sim([C('create_order', [0n, 256n, 1n, 1n, 0n, 3600n], BADGE_SWAP)]), { revert: 'Invalid want rules count' });
+  record('swap', 'create_order 5 want rules', await sim([C('create_order', [0n, 256n, 1n, 1n, 5n, 5n, 255n, 255n, 5n, 255n, 255n, 5n, 255n, 255n, 5n, 255n, 255n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Invalid want rules count' });
+  record('swap', 'create_order mismatched wildcard (proj=16, shape=0)', await sim([C('create_order', [0n, 256n, 1n, 1n, 1n, 5n, 16n, 0n, 3600n], BADGE_SWAP)]), { revert: 'Invalid want rule' });
+  record('swap', 'create_order invalid tier (6)', await sim([C('create_order', [0n, 256n, 1n, 1n, 1n, 6n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Invalid want rule' });
+  record('swap', 'create_order self-targeted OTC', await sim([C('create_order', [me.address, 256n, 1n, 1n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Cannot target self' });
+  record('swap', 'create_order duration = 0', await sim([C('create_order', [0n, 256n, 1n, 1n, 1n, 5n, 255n, 255n, 0n], BADGE_SWAP)]), { revert: 'Invalid duration' });
+  record('swap', 'create_order unapproved maker', await sim([C('create_order', [0n, 256n, 1n, 1n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Swap contract not approved' });
+  record('swap', 'create_order approved but 0 balance', await sim([C('set_approval_for_all', [BADGE_SWAP, 1n]), C('create_order', [0n, 256n, 1n, 1n, 1n, 5n, 255n, 255n, 3600n], BADGE_SWAP)]), { revert: 'Insufficient badge balance' });
+  record('swap', 'fill_order non-existent order', await sim([C('fill_order', [999999n, 256n, 1n, 1n, 256n], BADGE_SWAP)]), { revert: 'Order not open' });
+  record('swap', 'cancel_order non-existent order', await sim([C('cancel_order', [999999n], BADGE_SWAP)]), { revert: 'Order not open' });
+  record('swap', 'prune_stale_order non-existent order', await sim([C('prune_stale_order', [999999n], BADGE_SWAP)]), { revert: 'Order not open' });
+
   // ---- Summary ----------------------------------------------------------------------------
   const failed = results.filter((r) => !r.pass);
   console.log(`\nSummary: ${results.length - failed.length}/${results.length} probes behaved as expected · broadcasts: 0 · STRK spent: 0`);
   if (JSON_OUT) {
-    fs.writeFileSync(JSON_OUT, JSON.stringify({ block: header.block_number, contract: CONTRACT, showcaseNft: SHOWCASE_NFT, svgRenderer: SVG_RENDERER, results }, null, 2));
+    fs.writeFileSync(JSON_OUT, JSON.stringify({ block: header.block_number, contract: CONTRACT, showcaseNft: SHOWCASE_NFT, svgRenderer: SVG_RENDERER, badgeSwap: BADGE_SWAP, results }, null, 2));
     console.log(`  results written to ${JSON_OUT}`);
   }
   process.exitCode = failed.length ? 1 : 0;

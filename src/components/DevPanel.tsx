@@ -499,6 +499,7 @@ export default function DevPanel() {
                   </span>
                   <Button
                     size="sm"
+                    variant="ghost"
                     onClick={handleReplayTutorial}
                     className={`h-9 w-full text-xs font-medium rounded-lg transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5 ${CONTROL_THEMES.ctaSecondary}`}
                   >
@@ -516,6 +517,7 @@ export default function DevPanel() {
                   </Button>
                   <Button
                     size="sm"
+                    variant="ghost"
                     onClick={handleRestoreGuides}
                     className={`h-9 w-full text-xs font-medium rounded-lg transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5 ${CONTROL_THEMES.ctaSecondary}`}
                   >
@@ -542,10 +544,14 @@ export default function DevPanel() {
                   <>
                     <div className={`p-3 flex flex-col gap-2 border-amber-700/50 bg-amber-950/30 ${SURFACE_THEMES.well}`}>
                       <span className="text-[11px] font-semibold text-amber-300">
-                        Sandbox cheats are disabled in Starknet Sepolia mode.
+                        Local Sandbox cheats are disabled on Starknet Sepolia.
+                      </span>
+                      <span className="text-[10px] leading-snug text-amber-200/80">
+                        Injection tools (+Badges, +INK, Advance Day, Clear Slots, Reset Sandbox) apply only in Local Sandbox. Testnet Time Controls, Pack Unsealing Pacing, and Crest Preview remain active below.
                       </span>
                       <Button
                         size="sm"
+                        variant="ghost"
                         onClick={() => void setChainMode('sandbox')}
                         className={`h-8 text-xs font-semibold rounded-lg cursor-pointer ${CONTROL_THEMES.ctaSecondary}`}
                       >
@@ -560,6 +566,7 @@ export default function DevPanel() {
                       <div className="grid grid-cols-2 gap-2">
                         <Button
                           size="sm"
+                          variant="ghost"
                           disabled={!canExecuteOnchain}
                           onClick={() => void onchainTestnetAdvanceDays(1)}
                           className={`ui-keep-dark h-8 text-xs font-medium rounded-lg ${
@@ -572,6 +579,7 @@ export default function DevPanel() {
                         </Button>
                         <Button
                           size="sm"
+                          variant="ghost"
                           disabled={!canExecuteOnchain}
                           onClick={() => void onchainTestnetAdvanceDays(5)}
                           className={`ui-keep-dark h-8 text-xs font-medium rounded-lg ${
@@ -585,6 +593,7 @@ export default function DevPanel() {
                       </div>
                       <Button
                         size="sm"
+                        variant="ghost"
                         disabled={!canExecuteOnchain}
                         onClick={() => void onchainTestnetAdvanceDays(50)}
                         className={`ui-keep-dark h-8 w-full text-xs font-semibold rounded-lg ${
@@ -593,10 +602,10 @@ export default function DevPanel() {
                             : 'bg-purple-950/75 border border-purple-700/70 text-purple-200 hover:bg-purple-900/80 hover:text-white transition-all active:scale-95 cursor-pointer'
                         }`}
                       >
-                        Jump to Day 50 (Freeze &amp; Unlock NFT)
+                        Jump to Day 50 (Enter Post-Season)
                       </Button>
                       <span className="text-[10px] leading-snug text-neutral-400">
-                        Advances time for your active wallet only. Jumping to Day 50 freezes gameplay for this wallet and unlocks Showcase NFT transfer.
+                        Advances time for your active wallet only. Enters the 7-day Post-Season: gameplay &amp; badge trading freeze, Showcase inscriptions &amp; slot swaps cost 0 INK, and you can mint your tradable ERC-721 Showcase NFT.
                       </span>
                     </div>
                   </>
@@ -609,6 +618,7 @@ export default function DevPanel() {
                   </span>
                   <Button
                     size="sm"
+                    variant="ghost"
                     disabled={isSepoliaMode}
                     onClick={injectTestBundle}
                     className={`w-full font-bold h-9 text-xs flex items-center justify-center gap-2 rounded-lg transition-all ${
@@ -697,6 +707,7 @@ export default function DevPanel() {
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       size="sm"
+                      variant="ghost"
                       disabled={isSepoliaMode}
                       onClick={() => injectInk(1000)}
                       className={`ui-keep-dark h-9 text-xs font-mono font-semibold rounded-lg flex items-center justify-center gap-1.5 ${
@@ -710,6 +721,7 @@ export default function DevPanel() {
                     </Button>
                     <Button
                       size="sm"
+                      variant="ghost"
                       disabled={isSepoliaMode}
                       onClick={advanceDay}
                       className={`ui-keep-dark h-9 text-xs font-medium rounded-lg ${
@@ -730,6 +742,7 @@ export default function DevPanel() {
                   </span>
                   <Button
                     size="sm"
+                    variant="ghost"
                     onClick={() => setIsGalleryOpen(true)}
                     className={`w-full h-9 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${CONTROL_THEMES.ctaSecondary}`}
                   >
@@ -746,6 +759,7 @@ export default function DevPanel() {
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       size="sm"
+                      variant="ghost"
                       disabled={isSepoliaMode}
                       onClick={resetSlots}
                       className={`h-9 text-xs font-medium rounded-lg ${
@@ -758,10 +772,16 @@ export default function DevPanel() {
                     </Button>
                     <Button
                       size="sm"
+                      variant="ghost"
+                      disabled={isSepoliaMode}
                       onClick={handleResetProfile}
-                      className="h-9 text-xs font-semibold rounded-lg bg-red-950/50 border border-red-800/80 text-red-300 hover:bg-red-900/70 hover:text-white transition-all active:scale-95 cursor-pointer"
+                      className={`h-9 text-xs font-semibold rounded-lg ${
+                        isSepoliaMode
+                          ? CONTROL_THEMES.ctaDisabled
+                          : 'bg-red-950/50 border border-red-800/80 text-red-300 hover:bg-red-900/70 hover:text-white transition-all active:scale-95 cursor-pointer'
+                      }`}
                     >
-                      <Trash2 size={12} className="mr-1 text-red-400" /> Reset Day 1
+                      <Trash2 size={12} className="mr-1 text-red-400" /> Reset Sandbox
                     </Button>
                   </div>
                 </div>

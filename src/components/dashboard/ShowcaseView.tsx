@@ -20,7 +20,11 @@ import {
   ChevronDown,
   ChevronUp,
   HelpCircle,
+  ArrowLeftRight,
+  Crown,
+  ExternalLink,
 } from 'lucide-react';
+import { STARKNET_CONFIG } from '@/lib/starknet/config';
 import { Button } from '@/components/ui/button';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
@@ -63,12 +67,45 @@ export default function ShowcaseView() {
   const setStagedSlotId = useShowcaseStore((state) => state.setStagedSlotId);
   const confirmInscription = useShowcaseStore((state) => state.confirmInscription);
   const cancelInscription = useShowcaseStore((state) => state.cancelInscription);
+  const currentDay = useShowcaseStore((state) => state.currentDay);
+  const swapShowcaseSlots = useShowcaseStore((state) => state.swapShowcaseSlots);
   const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
   const tutorialProgress = useShowcaseStore((state) => state.tutorialProgress);
   const chainMode = useChainStore((state) => state.mode);
+  const isPostSeasonFlag = useChainStore((state) => state.isPostSeason);
+  const isShowcaseMinted = useChainStore((state) => state.isShowcaseMinted);
   const onchainInscribeSlot = useChainStore((state) => state.onchainInscribeSlot);
+  const onchainSwapShowcaseSlots = useChainStore((state) => state.onchainSwapShowcaseSlots);
+  const onchainMintShowcase = useChainStore((state) => state.onchainMintShowcase);
 
   const [isBonusGuideOpen, setIsBonusGuideOpen] = useState(false);
+  const [isSwapMode, setIsSwapMode] = useState(false);
+  const [swapSourceSlot, setSwapSourceSlot] = useState<number | null>(null);
+  const [confirmMintStep, setConfirmMintStep] = useState(false);
+
+  const isPostSeason =
+    chainMode === 'sepolia' ? isPostSeasonFlag || currentDay > 50 : currentDay > 50;
+  const isLockedMinted = chainMode === 'sepolia' && isShowcaseMinted;
+
+  const handleSlotClick = (slotId: number) => {
+    if (isLockedMinted) return;
+    if (isPostSeason && isSwapMode) {
+      if (swapSourceSlot === null) {
+        setSwapSourceSlot(slotId);
+      } else if (swapSourceSlot === slotId) {
+        setSwapSourceSlot(null);
+      } else {
+        if (chainMode === 'sepolia') {
+          void onchainSwapShowcaseSlots(swapSourceSlot, slotId);
+        } else {
+          swapShowcaseSlots(swapSourceSlot, slotId);
+        }
+        setSwapSourceSlot(null);
+      }
+      return;
+    }
+    setStagedSlotId(slotId);
+  };
 
   const activeTutorialStep = getActiveTutorialStep(tutorialDismissed, tutorialProgress);
   const firstEmptySlotId = [1, 2, 3, 4, 5, 6, 7, 8].find((id) => !slots[id]) ?? null;
@@ -78,7 +115,11 @@ export default function ShowcaseView() {
   const stagedBadge = stagedBadgeId ? badges[stagedBadgeId] : null;
   const isStagedWildcard =
     stagedBadge?.projectId === 'wildcard' || stagedBadge?.shape === 'wildcard';
-  const inscribeCost = stagedBadge ? INSCRIBE_SETTINGS.calculateCost(stagedBadge.tier) : 0;
+  const inscribeCost = isPostSeason
+    ? 0
+    : stagedBadge
+      ? INSCRIBE_SETTINGS.calculateCost(stagedBadge.tier)
+      : 0;
   const baseYield = stagedBadge ? (BASE_TIER_YIELDS[stagedBadge.tier] ?? 0) : 0;
   const canAfford = inkBalance >= inscribeCost;
   const occupiedBadge = stagedSlotId ? slots[stagedSlotId] : null;
@@ -241,6 +282,87 @@ export default function ShowcaseView() {
         </div>
       </div>
 
+      {/* Post-Season / Minted Showcase Strip */}
+      {isLockedMinted ? (
+        <div className={`w-full max-w-xl mx-auto p-3 border-emerald-500/45 bg-emerald-950/30 flex flex-wrap items-center justify-between gap-2 shrink-0 ${SURFACE_THEMES.well}`}>
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-200">
+            <Crown size={15} className="text-amber-300 shrink-0" />
+            <span>Showcase NFT Minted — permanently locked &amp; tradable!</span>
+          </span>
+          {STARKNET_CONFIG.showcaseNftAddress && (
+            <a
+              href={`${STARKNET_CONFIG.VOYAGER_BASE_URL}/contract/${STARKNET_CONFIG.showcaseNftAddress}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300 hover:underline shrink-0"
+            >
+              <span>View on Voyager</span>
+              <ExternalLink size={11} />
+            </a>
+          )}
+        </div>
+      ) : isPostSeason ? (
+        <div className={`w-full max-w-xl mx-auto p-3 border-amber-500/40 bg-amber-950/25 flex flex-wrap items-center justify-between gap-2 shrink-0 ${SURFACE_THEMES.well}`}>
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-xs font-semibold text-amber-200">
+              Post-Season Active · Free Inscriptions (0 INK)
+            </span>
+            <span className="text-[10px] text-neutral-300">
+              {isSwapMode
+                ? swapSourceSlot
+                  ? `Tap a second slot to swap with #${swapSourceSlot}.`
+                  : 'Tap two slots to swap positions for 0 INK.'
+                : 'Rearrange freely before minting your tradable Showcase NFT.'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setIsSwapMode((v) => !v);
+                setSwapSourceSlot(null);
+                setConfirmMintStep(false);
+              }}
+              className={`h-8 px-2.5 text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer ${
+                isSwapMode ? CONTROL_THEMES.chipActive : CONTROL_THEMES.ctaSecondary
+              }`}
+            >
+              <ArrowLeftRight size={12} />
+              <span>{isSwapMode ? 'Done Swapping' : 'Rearrange Slots'}</span>
+            </Button>
+
+            {chainMode === 'sepolia' && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (!confirmMintStep) {
+                    setConfirmMintStep(true);
+                  } else {
+                    setConfirmMintStep(false);
+                    void onchainMintShowcase();
+                  }
+                }}
+                className={`h-8 px-3 text-[11px] font-bold rounded-lg inline-flex items-center gap-1 cursor-pointer active:scale-95 ${
+                  confirmMintStep
+                    ? CONTROL_THEMES.ctaGlossyAmber
+                    : CONTROL_THEMES.ctaGlossyPurple
+                }`}
+              >
+                <Crown size={12} />
+                <span>
+                  {confirmMintStep ? 'Confirm Mint (Locks Showcase)' : 'Mint Showcase NFT'}
+                </span>
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       {/* 3 & 4. Centered Focal Stage: 2x4 Inscription Matrix + Confirmation Card */}
       <div className="w-full max-w-xl mx-auto lg:flex-1 flex flex-col items-center justify-center gap-3.5 sm:gap-4">
         <div className={`w-full p-2.5 sm:p-3.5 shrink-0 ${SURFACE_THEMES.well}`}>
@@ -290,14 +412,17 @@ export default function ShowcaseView() {
             {[1, 2, 3, 4, 5, 6, 7, 8].map((slotId) => {
               const slotData = yieldReport.breakdown[slotId];
               const inscribedBadge = slotData.badge;
-              const isTargeted = stagedSlotId === slotId;
-              const isGhostPreview = isTargeted && hasValidPreview && stagedBadge !== null;
+              const isTargeted =
+                (isPostSeason && isSwapMode && swapSourceSlot === slotId) ||
+                (!isSwapMode && stagedSlotId === slotId);
+              const isGhostPreview =
+                !isSwapMode && !isLockedMinted && isTargeted && hasValidPreview && stagedBadge !== null;
 
               if (inscribedBadge && isGhostPreview) {
                 return (
                   <div
                     key={slotId}
-                    onClick={() => setStagedSlotId(slotId)}
+                    onClick={() => handleSlotClick(slotId)}
                     className="relative group flex flex-col items-center justify-center w-full aspect-square cursor-pointer transition-all z-10 rounded-xl border-2 border-dashed border-amber-400/85 bg-amber-950/25 shadow-[0_0_16px_rgba(245,158,11,0.22)]"
                   >
                     <span className="absolute top-1 right-1.5 text-[8px] font-mono font-bold text-amber-300/80 z-20 pointer-events-none">
@@ -325,9 +450,9 @@ export default function ShowcaseView() {
                 return (
                   <div
                     key={slotId}
-                    onClick={() => setStagedSlotId(slotId)}
-                    className={`relative group flex flex-col items-center cursor-pointer transition-all ${
-                      isTargeted ? 'scale-105' : 'hover:scale-102'
+                    onClick={() => handleSlotClick(slotId)}
+                    className={`relative group flex flex-col items-center ${isLockedMinted ? 'cursor-default' : 'cursor-pointer'} transition-all ${
+                      isTargeted ? 'scale-105' : isLockedMinted ? '' : 'hover:scale-102'
                     }`}
                   >
                     <span className="absolute top-1 right-1.5 text-[8px] font-mono font-bold text-neutral-500/70 z-20 pointer-events-none">
@@ -362,7 +487,7 @@ export default function ShowcaseView() {
                   <button
                     key={slotId}
                     type="button"
-                    onClick={() => setStagedSlotId(slotId)}
+                    onClick={() => handleSlotClick(slotId)}
                     className="relative flex flex-col items-center justify-center w-full aspect-square transition-all cursor-pointer z-10 rounded-xl border-2 border-dashed border-emerald-400/85 bg-emerald-950/30 shadow-[0_0_16px_rgba(16,185,129,0.22)]"
                   >
                     <span className="absolute top-1 right-1.5 text-[8px] font-mono font-bold text-emerald-300/80 z-20 pointer-events-none">
@@ -393,8 +518,9 @@ export default function ShowcaseView() {
                 <button
                   key={slotId}
                   type="button"
-                  onClick={() => setStagedSlotId(slotId)}
-                  className={`flex flex-col items-center justify-center w-full aspect-square transition-all cursor-pointer relative z-10 ${
+                  disabled={isLockedMinted}
+                  onClick={() => handleSlotClick(slotId)}
+                  className={`flex flex-col items-center justify-center w-full aspect-square transition-all ${isLockedMinted ? 'cursor-default opacity-70' : 'cursor-pointer'} relative z-10 ${
                     isTargeted
                       ? 'rounded-xl border-2 border-emerald-400 bg-emerald-950/45 shadow-[0_0_16px_rgba(16,185,129,0.25)]'
                       : SURFACE_THEMES.socketEmpty
@@ -520,10 +646,16 @@ export default function ShowcaseView() {
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-bronze-bright/12">
             <div className="text-xs">
               {stagedBadge && !isStagedWildcard ? (
-                <span className={`text-neutral-400 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
-                  Cost: <strong className="text-ivory">{inscribeCost.toLocaleString()}</strong>{' '}
-                  <InkDrop />
-                </span>
+                isPostSeason ? (
+                  <span className="px-2 py-0.5 rounded-full border border-amber-500/50 bg-amber-950/50 text-amber-300 text-[11px] font-semibold whitespace-nowrap">
+                    FREE (Post-Season)
+                  </span>
+                ) : (
+                  <span className={`text-neutral-400 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
+                    Cost: <strong className="text-ivory">{inscribeCost.toLocaleString()}</strong>{' '}
+                    <InkDrop />
+                  </span>
+                )
               ) : (
                 <span className="text-neutral-500 text-[11px] font-sans">
                   {!stagedSlotId ? 'Select a slot above to preview yield' : 'Select a badge below'}
@@ -542,8 +674,9 @@ export default function ShowcaseView() {
               </Button>
               <Button
                 size="sm"
+                variant="ghost"
                 disabled={
-                  !stagedSlotId || !stagedBadge || isStagedWildcard || !canAfford
+                  !stagedSlotId || !stagedBadge || isStagedWildcard || !canAfford || isLockedMinted
                 }
                 onClick={() => {
                   if (chainMode === 'sepolia' && stagedSlotId && stagedBadge) {

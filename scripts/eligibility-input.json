@@ -1,21 +1,23 @@
 [
   {
-    "label": "Whale (2.5x)",
+    "label": "Whale (2.0x)",
     "evmAddress": "0xfcad0b19bb29d4674531d6f115237e16afce377c",
-    "multBps": 25000,
-    "starterInk": 600,
+    "multBps": 20000,
+    "starterInk": 750,
     "starterExp": 1,
     "starterAdv": 1,
-    "starterDeg": 1
+    "starterDeg": 2,
+    "score": 1800
   },
   {
-    "label": "Veteran (2.0x)",
+    "label": "Veteran (1.8x)",
     "evmAddress": "0x4378b19baef554f4042972e5b9db042def17c424",
-    "multBps": 20000,
+    "multBps": 18000,
     "starterInk": 400,
     "starterExp": 1,
     "starterAdv": 1,
-    "starterDeg": 0
+    "starterDeg": 0,
+    "score": 500
   },
   {
     "label": "Explorer (1.5x)",
@@ -24,15 +26,17 @@
     "starterInk": 250,
     "starterExp": 1,
     "starterAdv": 0,
-    "starterDeg": 0
+    "starterDeg": 0,
+    "score": 150
   },
   {
     "label": "Initiate (1.2x)",
     "evmAddress": "0xd9e745c5dc302d6429c36efa0cfffa61b7c246d3",
     "multBps": 12000,
-    "starterInk": 150,
+    "starterInk": 200,
     "starterExp": 1,
     "starterAdv": 0,
-    "starterDeg": 0
+    "starterDeg": 0,
+    "score": 45
   }
 ]

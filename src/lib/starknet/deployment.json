@@ -15,5 +15,8 @@
   "svgRendererAddress": "0x0161540fc59d9c3a20c494d0c34bf22ac69ecfb598293484f2c7165f9adcf2e1",
   "svgRendererClassHash": "0x50563aab79b3b1040ebac1101547ef4d381d4b008b4d5e11588550bdf95372c",
   "vrfPublicKeyX": "0x2b3062f164bd1cda88d492d96b846af37054da895375402ce85d4c549899a4d",
-  "vrfPublicKeyY": "0x3490fe49c44ea7277e2ae2130c2a2cfed980db9c92970db97a5f27b073515b2"
+  "vrfPublicKeyY": "0x3490fe49c44ea7277e2ae2130c2a2cfed980db9c92970db97a5f27b073515b2",
+  "badgeSwapAddress": "0x0029f1124aaf528214beb590e5ef41ea4504ebc3d1c33985650201bbe693a66e",
+  "badgeSwapClassHash": "0x496935a90149194ec12d571904b7bebcf3d9ac7963645a45a37f66d4a8b7ca3",
+  "badgeSwapDeployedAt": "2026-12-27T10:02:54.727Z"
 }

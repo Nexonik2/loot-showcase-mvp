@@ -1,4 +1,5 @@
 pub mod alignment;
+pub mod badge_swap;
 pub mod base64;
 pub mod forge;
 pub mod gacha;

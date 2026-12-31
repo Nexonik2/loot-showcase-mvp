@@ -150,12 +150,12 @@ export default function DashboardHeader({
 
       {/* Sticky 1-Row Global Status Bar */}
       <nav
-        className={`sticky top-2 z-40 flex items-center justify-between ${SURFACE_THEMES.hudBar} px-2.5 py-1.5 sm:px-5 sm:py-2.5 lg:px-6 lg:py-3 gap-2 sm:gap-3`}
+        className={`sticky top-2 z-40 flex items-center justify-between ${SURFACE_THEMES.hudBar} px-1.5 py-1.5 min-[400px]:px-2 sm:px-5 sm:py-2.5 lg:px-6 lg:py-3 gap-1 min-[400px]:gap-1.5 sm:gap-3`}
       >
         {/* 1. Left Zone: Branding */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
-          <BrandRelicIcon size={18} className="text-bronze-bright w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-          <h1 className={`${TYPOGRAPHY_THEMES.brandTitle} text-sm sm:text-lg lg:text-xl whitespace-nowrap`}>
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0">
+          <BrandRelicIcon size={18} className="text-bronze-bright w-3.5 h-3.5 min-[400px]:w-4 min-[400px]:h-4 sm:w-5 sm:h-5 shrink-0" />
+          <h1 className={`${TYPOGRAPHY_THEMES.brandTitle} text-xs min-[400px]:text-[13px] sm:text-lg lg:text-xl whitespace-nowrap`}>
             Loot Showcase
           </h1>
         </div>
@@ -163,7 +163,7 @@ export default function DashboardHeader({
         {/* 2. Center Zone: Dedicated Day & Countdown Pill (Visible on both Mobile & Desktop) */}
         <div className="flex items-center justify-center shrink-0">
           <div
-            className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3.5 lg:px-4 flex items-center gap-2 sm:gap-3 ${
+            className={`h-8 sm:h-9 lg:h-10 px-1.5 min-[400px]:px-2 sm:px-3.5 lg:px-4 flex items-center gap-1 min-[400px]:gap-1.5 sm:gap-3 ${
               isFinalStretch
                 ? 'rounded-xl border border-red-900/60 bg-red-950/35 text-red-200 shadow-inner'
                 : `${SURFACE_THEMES.pillRecessed} text-neutral-300`
@@ -174,7 +174,8 @@ export default function DashboardHeader({
                 <Flame size={13} className="text-red-500 animate-pulse shrink-0" />
               )}
               <span className="whitespace-nowrap text-neutral-400 font-medium">
-                Day{' '}
+                <span className="min-[430px]:hidden">D</span>
+                <span className="hidden min-[430px]:inline">Day </span>
                 <strong className="text-ivory font-extrabold">
                   {currentDay}/{TOTAL_SEASON_DAYS}
                 </strong>
@@ -184,11 +185,11 @@ export default function DashboardHeader({
             <span className="h-3.5 w-px bg-bronze-bright/20 shrink-0" />
 
             <div className={`flex items-center gap-1 sm:gap-1.5 text-amber-400 whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
-              <Clock size={13} className="shrink-0" />
+              <Clock size={12} className="hidden min-[400px]:inline shrink-0" />
               <span className="hidden md:inline font-sans text-xs text-neutral-400 font-normal tracking-normal">
                 Next:
               </span>
-              <span className="text-xs sm:text-sm lg:text-base font-extrabold">
+              <span className="text-[11px] sm:text-sm lg:text-base font-extrabold">
                 {epochTimeRemaining || '--:--:--'}
               </span>
             </div>
@@ -196,12 +197,12 @@ export default function DashboardHeader({
         </div>
 
         {/* 3. Right Zone: Network/Wallet Pill + Compact Droplet Balance Pill + Desktop-Only Rewards Trigger */}
-        <div className="flex items-center justify-end gap-1.5 sm:gap-2 lg:gap-3 shrink-0">
+        <div className="flex items-center justify-end gap-1 sm:gap-2 lg:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setWalletModalOpen(true)}
             title="Switch Sandbox / Starknet Sepolia or Connect EVM Wallet"
-            className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3 rounded-xl border flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer active:scale-95 shrink-0 ${
+            className={`h-7 w-7 min-[400px]:h-8 min-[400px]:w-8 sm:w-auto sm:h-9 lg:h-10 px-0 sm:px-3 justify-center rounded-xl border flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer active:scale-95 shrink-0 ${
               chainMode === 'sepolia'
                 ? 'border-emerald-700/60 bg-emerald-950/45 text-emerald-200 hover:border-emerald-500/80'
                 : `${CONTROL_THEMES.chipIdle}`
@@ -229,13 +230,13 @@ export default function DashboardHeader({
 
           <div
             title="Available Currency"
-            className={`h-8 sm:h-9 lg:h-10 px-2.5 sm:px-3.5 lg:px-4 ${SURFACE_THEMES.pillRecessed} flex items-center gap-1.5 select-none shrink-0`}
+            className={`h-8 sm:h-9 lg:h-10 px-1.5 min-[400px]:px-2 sm:px-3.5 lg:px-4 ${SURFACE_THEMES.pillRecessed} flex items-center gap-1 sm:gap-1.5 select-none shrink-0`}
           >
-            <span className={`${TYPOGRAPHY_THEMES.numericValue} font-extrabold text-emerald-400 text-xs sm:text-sm lg:text-base whitespace-nowrap`}>
+            <span className={`${TYPOGRAPHY_THEMES.numericValue} font-extrabold text-emerald-400 text-[11px] sm:text-sm lg:text-base whitespace-nowrap`}>
               {inkBalance.toLocaleString()}
             </span>
             <Droplet
-              size={15}
+              size={14}
               className="text-emerald-400 fill-emerald-400/25 shrink-0"
             />
           </div>

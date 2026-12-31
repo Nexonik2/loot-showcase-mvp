@@ -123,6 +123,7 @@ export default function DailyRewardsTab({
         </div>
 
         <Button
+          variant="ghost"
           onClick={onClaimDailyInk}
           disabled={isDailyClaimed}
           className={`w-full h-9 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-transform ${

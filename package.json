@@ -19,7 +19,8 @@
     "sepolia:set-root": "node scripts/set-merkle-root.mjs",
     "sepolia:deploy-qa-sn": "node scripts/deploy-qa-starknet-wallets.mjs",
     "svg:sync": "node scripts/sync-cairo-svg.mjs",
-    "deploy:sepolia": "node scripts/deploy-sepolia.mjs"
+    "deploy:sepolia": "node scripts/deploy-sepolia.mjs",
+    "deploy:swap": "node scripts/deploy-badge-swap.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

@@ -16,6 +16,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import BadgeCard from '@/components/BadgeCard';
 import { ProjectCrestIcon } from '@/components/ui/ReliquaryIcons';
 import { formatBadgeProjectName } from '@/lib/badgeVectors';
+import { encodeBadgeId } from '@/lib/starknet/badgeCodec';
 import {
   type Badge,
   type BadgeShape,
@@ -36,6 +37,8 @@ interface BadgesInventoryProps {
   unseenBadgeIds?: string[];
   isForgeActive?: boolean;
   isShowcaseActive?: boolean;
+  isTradeActive?: boolean;
+  selectedTradeBadgeId?: number | null;
   isCompactMobile?: boolean;
   onBadgeClick: (stack: Badge & { count: number; ids: string[] }) => void;
   onHoverStack?: (stackIds: string[]) => void;
@@ -55,6 +58,8 @@ export default function BadgesInventory({
   selectedForgeIds,
   isForgeActive = false,
   isShowcaseActive = false,
+  isTradeActive = false,
+  selectedTradeBadgeId = null,
   isCompactMobile = false,
   onBadgeClick,
 }: BadgesInventoryProps) {
@@ -490,6 +495,14 @@ export default function BadgesInventory({
                   isShowcaseActive && stagedBadgeId
                     ? stackedBadge.ids.includes(stagedBadgeId)
                     : false;
+                const isTradeSelected =
+                  isTradeActive && selectedTradeBadgeId !== null
+                    ? encodeBadgeId(
+                        stackedBadge.tier,
+                        stackedBadge.projectId,
+                        stackedBadge.shape
+                      ) === selectedTradeBadgeId
+                    : false;
 
                 const isWildcard =
                   stackedBadge.projectId === 'wildcard' || stackedBadge.shape === 'wildcard';
@@ -501,7 +514,7 @@ export default function BadgesInventory({
                     (activeForgeTier !== null && stackedBadge.tier !== activeForgeTier));
                 const isShowcaseDisabled = isShowcaseActive && isWildcard;
                 const isCardDisabled = isForgeDisabled || isShowcaseDisabled;
-                const isItemSelected = slottedCount > 0 || isStaged;
+                const isItemSelected = slottedCount > 0 || isStaged || isTradeSelected;
                 const isMutedItem = isCardDisabled || remainingCount === 0;
                 const stackKey = `${stackedBadge.projectId}-${stackedBadge.shape}-${stackedBadge.tier}`;
                 const isTutorialHighlighted = firstShowcaseTutorialKey === stackKey;

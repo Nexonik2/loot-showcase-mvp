@@ -1,16 +1,17 @@
 // src/components/dashboard/MobileBottomNav.tsx
 
 import React from 'react';
-import { Crown, Flame, Gift } from 'lucide-react';
+import { ArrowLeftRight, Crown, Flame, Gift } from 'lucide-react';
 import { SealedPackIcon, OpenPackIcon } from '@/components/ui/ReliquaryIcons';
 import { CONTROL_THEMES } from '@/lib/theme';
 
-export type MobileTab = 'packs' | 'showcase' | 'forge' | 'gacha' | 'rewards';
+export type MobileTab = 'packs' | 'showcase' | 'forge' | 'gacha' | 'trade' | 'rewards';
 
 interface MobileBottomNavProps {
   currentTab: MobileTab;
   onSelectTab: (tab: MobileTab) => void;
   packCount?: number;
+  incomingOffersCount?: number;
   unclaimedRewardsCount?: number;
   tutorialHighlightTab?: MobileTab | null;
 }
@@ -19,6 +20,7 @@ export default function MobileBottomNav({
   currentTab,
   onSelectTab,
   packCount = 0,
+  incomingOffersCount = 0,
   unclaimedRewardsCount = 0,
   tutorialHighlightTab = null,
 }: MobileBottomNavProps) {
@@ -38,7 +40,7 @@ export default function MobileBottomNav({
       count: packCount > 0 ? packCount : undefined,
       dividerAfter: true,
     },
-    // Slots 2–4: Core Workbenches
+    // Slots 2–5: Core Workbenches
     {
       id: 'showcase',
       label: 'Showcase',
@@ -51,11 +53,18 @@ export default function MobileBottomNav({
     },
     {
       id: 'gacha',
-      label: 'Open Packs',
+      label: 'Open',
       icon: OpenPackIcon,
+    },
+    {
+      id: 'trade',
+      label: 'Trade',
+      icon: ArrowLeftRight,
+      count: incomingOffersCount > 0 ? incomingOffersCount : undefined,
+      isAlert: incomingOffersCount > 0,
       dividerAfter: true,
     },
-    // Slot 5: Rewards & Progression
+    // Slot 6: Rewards & Progression
     {
       id: 'rewards',
       label: 'Rewards',
@@ -68,9 +77,9 @@ export default function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 reliquary-hud rounded-none border-x-0 border-b-0 border-t border-bronze-bright/20 backdrop-blur-md px-1 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] shadow-[0_-8px_28px_rgba(0,0,0,0.65)]"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 reliquary-hud rounded-none border-x-0 border-b-0 border-t border-bronze-bright/20 backdrop-blur-md px-0.5 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] shadow-[0_-8px_28px_rgba(0,0,0,0.65)]"
     >
-      <div className="grid grid-cols-5 items-center w-full max-w-md mx-auto h-14">
+      <div className="grid grid-cols-6 items-center w-full max-w-md mx-auto h-14">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = currentTab === tab.id;
@@ -123,7 +132,7 @@ export default function MobileBottomNav({
               </div>
 
               <span
-                className={`text-[10px] tracking-normal mt-1 transition-colors whitespace-nowrap ${
+                className={`text-[9.5px] tracking-normal mt-1 transition-colors whitespace-nowrap ${
                   isActive ? 'text-ivory font-semibold' : 'text-neutral-400 font-medium'
                 }`}
               >

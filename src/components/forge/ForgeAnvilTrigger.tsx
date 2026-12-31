@@ -75,6 +75,7 @@ export default function ForgeAnvilTrigger({
       >
         <Button
           type="button"
+          variant="ghost"
           onClick={onStrike}
           disabled={!isReady}
           className={`w-full h-11 text-xs sm:text-[13px] font-bold rounded-xl tracking-normal transition-all flex items-center justify-center gap-2 ${

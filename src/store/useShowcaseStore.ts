@@ -8,7 +8,7 @@ import { calculateShowcaseTotalYield } from "@/lib/inscriptionYield";
 
 export type PackType = 'explorer' | 'adventurer' | 'degen';
 export type BadgeShape = 'circle' | 'square' | 'triangle' | 'hexagon' | 'wildcard';
-export type HelpTipId = 'showcase' | 'forge' | 'gacha';
+export type HelpTipId = 'showcase' | 'forge' | 'gacha' | 'trade';
 export type GachaDelayCurve = 'linear' | 'increasing' | 'decreasing';
 export type GachaOpeningMode = 'auto' | 'step';
 export type GachaFxPreview = 'natural' | 'epic' | 'wildcard';
@@ -276,6 +276,12 @@ export interface ShowcaseState {
 
   inscribe: (slotId: number, badgeId: string) => void;
   swapShowcaseSlots: (slotA: number, slotB: number) => boolean;
+  executeSandboxTradeSwap: (
+    offerBadgeId: number,
+    offerQty: number,
+    takerBadgeId: number,
+    wantQty: number
+  ) => boolean;
   advanceDay: () => void;
   injectInk: (amount: number) => void;
   resetSlots: () => void;
@@ -310,7 +316,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
       slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
       badges: {},
       unseenBadgeIds: [],
-      dismissedTips: { showcase: false, forge: false, gacha: false },
+      dismissedTips: { showcase: false, forge: false, gacha: false, trade: false },
       tutorialDismissed: false,
       tutorialProgress: { ...DEFAULT_TUTORIAL_PROGRESS },
       tutorialStarterProject: null,
@@ -328,7 +334,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
 
       resetHelpTips: () =>
         set({
-          dismissedTips: { showcase: false, forge: false, gacha: false },
+          dismissedTips: { showcase: false, forge: false, gacha: false, trade: false },
         }),
 
       dismissTutorial: () => set({ tutorialDismissed: true }),
@@ -791,6 +797,72 @@ export const useShowcaseStore = create<ShowcaseState>()(
           },
         }));
         return true;
+      },
+
+      executeSandboxTradeSwap: (offerBadgeId, offerQty, takerBadgeId, wantQty) => {
+        if (
+          offerBadgeId < 0 ||
+          offerBadgeId >= 325 ||
+          takerBadgeId < 0 ||
+          takerBadgeId >= 325 ||
+          offerQty <= 0 ||
+          wantQty <= 0
+        ) {
+          return false;
+        }
+        const decodeId = (id: number): { tier: number; projectId: string; shape: BadgeShape } => {
+          if (id >= 320) {
+            return { tier: id - 320 + 1, projectId: 'wildcard', shape: 'wildcard' };
+          }
+          const tier = Math.floor(id / 64) + 1;
+          const rem = id % 64;
+          const projectIdx = Math.floor(rem / 4);
+          const shapeIdx = rem % 4;
+          return {
+            tier,
+            projectId: LOOT_PROJECTS[projectIdx] ?? 'realms',
+            shape: STANDARD_SHAPES[shapeIdx] ?? 'circle',
+          };
+        };
+        const target = decodeId(takerBadgeId);
+        const offered = decodeId(offerBadgeId);
+        let swapped = false;
+
+        set((state) => {
+          const matchingIds = Object.values(state.badges)
+            .filter(
+              (b) =>
+                b.tier === target.tier &&
+                b.projectId === target.projectId &&
+                b.shape === target.shape
+            )
+            .map((b) => b.id);
+          if (matchingIds.length < wantQty) return state;
+
+          const updatedBadges = { ...state.badges };
+          for (let i = 0; i < wantQty; i += 1) {
+            delete updatedBadges[matchingIds[i]];
+          }
+          const now = Date.now();
+          for (let j = 0; j < offerQty; j += 1) {
+            const newId = `badge-trade-${now}-${j}-${Math.random().toString(36).slice(2, 7)}`;
+            updatedBadges[newId] = {
+              id: newId,
+              tier: offered.tier,
+              projectId: offered.projectId,
+              shape: offered.shape,
+            };
+          }
+          swapped = true;
+          return {
+            badges: updatedBadges,
+            unseenBadgeIds: state.unseenBadgeIds.filter(
+              (id) => !matchingIds.slice(0, wantQty).includes(id)
+            ),
+          };
+        });
+
+        return swapped;
       },
 
       advanceDay: () => {

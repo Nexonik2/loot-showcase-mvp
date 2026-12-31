@@ -18,6 +18,7 @@ import PacksInventory from './dashboard/PacksInventory';
 import ShowcaseView from './dashboard/ShowcaseView';
 import Forge from './Forge';
 import Gacha from './Gacha';
+import TradeHub from './trade/TradeHub';
 import MobileBottomNav, { type MobileTab } from './dashboard/MobileBottomNav';
 import { Button } from '@/components/ui/button';
 import QuestProgressToast from '@/components/rewards/QuestProgressToast';
@@ -29,8 +30,11 @@ import {
   getWorkbenchMood,
   type WorkbenchMood,
 } from '@/lib/theme';
-import { Crown, Flame, Shield } from 'lucide-react';
+import { ArrowLeftRight, Crown, Flame, Shield } from 'lucide-react';
 import { SealedPackIcon, OpenPackIcon } from '@/components/ui/ReliquaryIcons';
+import { encodeBadgeId } from '@/lib/starknet/badgeCodec';
+import { ORDER_STATUS_OPEN, addressesEqual } from '@/lib/starknet/badgeSwap';
+import { SANDBOX_PLAYER_ADDRESS, useTradeStore } from '@/store/useTradeStore';
 
 export type StackedBadgeItem = Badge & {
   count: number;
@@ -58,6 +62,9 @@ export default function Dashboard() {
   const starknetAddress = useChainStore((state) => state.starknetAddress);
   const sepoliaTutorialDismissed = useChainStore((state) => state.sepoliaTutorialDismissed);
   const sepoliaTutorialProgress = useChainStore((state) => state.sepoliaTutorialProgress);
+  const sepoliaIncomingOffers = useTradeStore((state) => state.incomingOffers);
+  const sandboxOrders = useTradeStore((state) => state.sandboxOrders);
+  const refreshTradeOrders = useTradeStore((state) => state.refreshOrders);
 
   const effectiveTutorialDismissed =
     chainMode === 'sepolia' ? sepoliaTutorialDismissed : tutorialDismissed;
@@ -68,8 +75,10 @@ export default function Dashboard() {
 
   // Desktop active views
   const [inventoryView, setInventoryView] = useState<'badges' | 'packs'>('badges');
-  const [activeTab, setActiveTab] = useState<'showcase' | 'forge' | 'gacha'>('showcase');
+  const [activeTab, setActiveTab] = useState<'showcase' | 'forge' | 'gacha' | 'trade'>('showcase');
   const [selectedGachaPack, setSelectedGachaPack] = useState<PackType>('explorer');
+  const [selectedTradeOfferBadgeId, setSelectedTradeOfferBadgeId] = useState<number | null>(null);
+  const [tradeDeepLinkId, setTradeDeepLinkId] = useState<number | null>(null);
 
   // Mobile dedicated tab state & viewport listener
   const [mobileTab, setMobileTab] = useState<MobileTab>('showcase');
@@ -80,6 +89,34 @@ export default function Dashboard() {
   // Forge slotting & shake state
   const [selectedForgeIds, setSelectedForgeIds] = useState<string[]>([]);
   const [isForgeShaking, setIsForgeShaking] = useState<boolean>(false);
+
+  // Detect ?trade=<orderId> URL deep-link on initial mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rawParam = new URLSearchParams(window.location.search).get('trade');
+    if (!rawParam) return;
+    const parsed = Number(rawParam);
+    if (Number.isInteger(parsed) && parsed > 0) {
+      setTradeDeepLinkId(parsed);
+      setActiveTab('trade');
+      setMobileTab('trade');
+      setInventoryView('badges');
+    }
+  }, []);
+
+  // Load incoming OTC badge count
+  useEffect(() => {
+    void refreshTradeOrders();
+  }, [chainMode, starknetAddress, refreshTradeOrders]);
+
+  const incomingOffersCount = useMemo(() => {
+    if (chainMode === 'sepolia') return sepoliaIncomingOffers.length;
+    return sandboxOrders.filter(
+      (o) =>
+        o.status === ORDER_STATUS_OPEN &&
+        addressesEqual(o.taker, SANDBOX_PLAYER_ADDRESS)
+    ).length;
+  }, [chainMode, sepoliaIncomingOffers, sandboxOrders]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -161,14 +198,15 @@ export default function Dashboard() {
     return unclaimedQuests + unclaimedFaucet + unclaimedCalendar;
   }, [chainMode, starknetAddress, dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, currentDay]);
 
-  // Clear pending Showcase & Forge selections whenever switching workbenches
+  // Clear pending Showcase, Forge & Trade selections whenever switching workbenches
   const clearAllSelections = () => {
     cancelInscription();
     setSelectedForgeIds([]);
+    setSelectedTradeOfferBadgeId(null);
   };
 
   // Desktop Action Hub tab switcher with desktop-only inventory soft-sync & mobileTab sync
-  const handleDesktopTabChange = (nextTab: 'showcase' | 'forge' | 'gacha') => {
+  const handleDesktopTabChange = (nextTab: 'showcase' | 'forge' | 'gacha' | 'trade') => {
     if (nextTab !== activeTab) {
       clearAllSelections();
       setActiveTab(nextTab);
@@ -190,7 +228,7 @@ export default function Dashboard() {
       if (isMobile) {
         document.getElementById('inventory-section')?.scrollIntoView({ behavior: 'smooth' });
       }
-    } else if (tab === 'showcase' || tab === 'forge') {
+    } else if (tab === 'showcase' || tab === 'forge' || tab === 'trade') {
       setActiveTab(tab);
       setInventoryView('badges');
       if (isMobile) {
@@ -277,8 +315,17 @@ export default function Dashboard() {
   const isForgeWorkbenchVisible = isMobile
     ? mobileTab === 'forge'
     : activeTab === 'forge';
+  const isTradeWorkbenchVisible = isMobile
+    ? mobileTab === 'trade'
+    : activeTab === 'trade';
 
   const handleBadgeClick = (stack: StackedBadgeItem) => {
+    if (isTradeWorkbenchVisible) {
+      const encoded = encodeBadgeId(stack.tier, stack.projectId, stack.shape);
+      setSelectedTradeOfferBadgeId((prev) => (prev === encoded ? null : encoded));
+      return;
+    }
+
     if (isForgeWorkbenchVisible) {
       if (stack.tier === 1) return;
 
@@ -341,12 +388,14 @@ export default function Dashboard() {
     }
   };
 
-  const isSplitWorkbenchMobile = mobileTab === 'showcase' || mobileTab === 'forge';
+  const isSplitWorkbenchMobile =
+    mobileTab === 'showcase' || mobileTab === 'forge' || mobileTab === 'trade';
   const showInventoryOnMobile = mobileTab === 'packs' || isSplitWorkbenchMobile;
   const showHubOnMobile =
     mobileTab === 'showcase' ||
     mobileTab === 'forge' ||
     mobileTab === 'gacha' ||
+    mobileTab === 'trade' ||
     mobileTab === 'rewards';
 
   const activeMood: WorkbenchMood = isMobile ? mobileTab : activeTab;
@@ -400,7 +449,7 @@ export default function Dashboard() {
             }`}
           >
             {/* Desktop Switcher: Hidden on mobile */}
-            <div className={`hidden lg:grid grid-cols-3 text-xs w-full shrink-0 ${CONTROL_THEMES.tabRail}`}>
+            <div className={`hidden lg:grid grid-cols-4 text-xs w-full shrink-0 ${CONTROL_THEMES.tabRail}`}>
               <Button
                 variant="ghost"
                 size="sm"
@@ -416,7 +465,7 @@ export default function Dashboard() {
                 }`}
               >
                 <Crown size={13} className={activeTab === 'showcase' ? 'text-emerald-400' : 'text-neutral-400'} />
-                <span>The Showcase</span>
+                <span>Showcase</span>
               </Button>
               <Button
                 variant="ghost"
@@ -433,7 +482,7 @@ export default function Dashboard() {
                 }`}
               >
                 <Flame size={13} className={activeTab === 'forge' ? 'text-amber-400' : 'text-neutral-400'} />
-                <span>The Forge</span>
+                <span>Forge</span>
               </Button>
               <Button
                 variant="ghost"
@@ -451,6 +500,24 @@ export default function Dashboard() {
               >
                 <OpenPackIcon size={14} className={activeTab === 'gacha' ? 'text-purple-400' : 'text-neutral-400'} />
                 <span>Open Packs</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleDesktopTabChange('trade')}
+                className={`h-8 rounded-lg tracking-normal transition-all flex items-center justify-center gap-1.5 cursor-pointer relative ${
+                  activeTab === 'trade'
+                    ? `${CONTROL_THEMES.tabActive} hover:bg-obsidian-800 hover:text-ivory`
+                    : CONTROL_THEMES.tabInactive
+                }`}
+              >
+                <ArrowLeftRight size={13} className={activeTab === 'trade' ? 'text-sky-400' : 'text-neutral-400'} />
+                <span>Trade</span>
+                {incomingOffersCount > 0 && (
+                  <span className={`${CONTROL_THEMES.alertPill} min-w-[16px] h-4 text-[9px]`}>
+                    {incomingOffersCount}
+                  </span>
+                )}
               </Button>
             </div>
 
@@ -481,6 +548,15 @@ export default function Dashboard() {
                     <Gacha
                       selectedPackType={selectedGachaPack}
                       onSelectPackType={setSelectedGachaPack}
+                    />
+                  )}
+                  {activeTab === 'trade' && (
+                    <TradeHub
+                      selectedOfferBadgeId={selectedTradeOfferBadgeId}
+                      onSelectOfferBadgeId={setSelectedTradeOfferBadgeId}
+                      deepLinkOrderId={tradeDeepLinkId}
+                      onClearDeepLink={() => setTradeDeepLinkId(null)}
+                      onNavigateShowcase={() => handleDesktopTabChange('showcase')}
                     />
                   )}
                 </>
@@ -539,6 +615,8 @@ export default function Dashboard() {
                     badges={badges}
                     isForgeActive={isForgeWorkbenchVisible}
                     isShowcaseActive={isShowcaseWorkbenchVisible}
+                    isTradeActive={isTradeWorkbenchVisible}
+                    selectedTradeBadgeId={selectedTradeOfferBadgeId}
                     isCompactMobile={isSplitWorkbenchMobile}
                     selectedForgeIds={selectedForgeIds}
                     onBadgeClick={handleBadgeClick}
@@ -569,6 +647,7 @@ export default function Dashboard() {
         currentTab={mobileTab}
         onSelectTab={handleSelectMobileTab}
         packCount={totalPacks}
+        incomingOffersCount={incomingOffersCount}
         unclaimedRewardsCount={totalUnclaimedRewards}
         tutorialHighlightTab={tutorialHighlightMobileTab}
       />

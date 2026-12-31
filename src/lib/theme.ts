@@ -263,7 +263,7 @@ export const PACK_VISUAL_THEMES: Record<PackType, PackVisualTheme> = {
  * Obsidian Reliquary Design System (Tier 2 Semantic Registries)
  * ============================================================================ */
 
-export type WorkbenchMood = 'showcase' | 'forge' | 'gacha' | 'rewards' | 'packs';
+export type WorkbenchMood = 'showcase' | 'forge' | 'gacha' | 'trade' | 'rewards' | 'packs';
 
 export interface WorkbenchMoodTokens {
   ambientGlow: string;
@@ -296,8 +296,9 @@ export const CONTROL_THEMES = {
     'ui-keep-dark relative overflow-hidden border border-amber-400/75 bg-gradient-to-b from-amber-500/90 via-amber-700/90 to-amber-950/95 hover:from-amber-400/95 hover:to-amber-900/95 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_18px_rgba(245,158,11,0.3)]',
   ctaGlossyPurple:
     'ui-keep-dark relative overflow-hidden border border-purple-400/80 bg-gradient-to-b from-purple-700/75 via-purple-900/75 to-purple-950/90 hover:from-purple-600/80 hover:to-purple-900/90 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_20px_rgba(168,85,247,0.38)]',
-  ctaSecondary: 'ui-btn-secondary',
-  ctaDisabled: 'ui-cta-disabled cursor-not-allowed shadow-none',
+  ctaSecondary: 'ui-btn-secondary bg-transparent text-ivory hover:bg-transparent hover:text-ivory',
+  ctaDisabled:
+    'ui-cta-disabled bg-white/5 border border-white/10 text-neutral-400/60 hover:bg-white/5 hover:text-neutral-400/60 cursor-not-allowed shadow-none',
   dismissBtn:
     'ui-keep-dark w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-red-900/60 bg-red-950/40 text-red-300 hover:border-red-600 hover:bg-red-900/60 hover:text-white flex items-center justify-center shrink-0 aspect-square transition-colors cursor-pointer',
   alertPill:
@@ -334,6 +335,12 @@ export const WORKBENCH_MOODS: Record<WorkbenchMood, WorkbenchMoodTokens> = {
     accentBorder: 'border-purple-500/35',
     accentText: 'text-purple-300',
     badgeClass: 'border-purple-500/40 bg-purple-950/55 text-purple-300',
+  },
+  trade: {
+    ambientGlow: 'radial-gradient(ellipse 70% 55% at 50% 30%, rgba(56, 189, 248, 0.12), transparent 72%)',
+    accentBorder: 'border-sky-500/35',
+    accentText: 'text-sky-300',
+    badgeClass: 'border-sky-500/40 bg-sky-950/55 text-sky-300',
   },
   rewards: {
     ambientGlow: 'radial-gradient(ellipse 70% 55% at 50% 25%, rgba(201, 169, 110, 0.14), transparent 72%)',

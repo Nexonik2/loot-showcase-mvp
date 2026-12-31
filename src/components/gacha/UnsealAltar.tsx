@@ -46,9 +46,10 @@ export default function UnsealAltar({
   const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Availability constraints
+  const bulkCount = chainMode === 'sepolia' ? 20 : 50;
   const canOpen1 = ownedCount >= 1;
   const canOpen10 = ownedCount >= 10;
-  const canOpen50 = chainMode === 'sepolia' ? false : ownedCount >= 50;
+  const canOpenBulk = ownedCount >= bulkCount;
   const canOpenAll = ownedCount >= 1;
   const allOpenCount = chainMode === 'sepolia' ? Math.min(20, ownedCount) : ownedCount;
 
@@ -108,12 +109,12 @@ export default function UnsealAltar({
       ),
     },
     {
-      key: '50x',
-      count: 50,
-      enabled: canOpen50,
+      key: `${bulkCount}x`,
+      count: bulkCount,
+      enabled: canOpenBulk,
       label: (
         <span>
-          Open <strong className="font-black text-sm tracking-normal">50x</strong> Packs
+          Open <strong className="font-black text-sm tracking-normal">{bulkCount}x</strong> Packs
         </span>
       ),
     },
@@ -221,6 +222,7 @@ export default function UnsealAltar({
 
                 <Button
                   type="button"
+                  variant="ghost"
                   onClick={() => handleButtonClick(btn.count, btn.enabled, btn.key)}
                   className={`w-full h-9 sm:h-10 rounded-xl text-xs font-medium tracking-normal transition-all ${
                     btn.enabled
@@ -229,7 +231,7 @@ export default function UnsealAltar({
                             ? CONTROL_THEMES.tutorialHighlight
                             : ''
                         }`
-                      : `${CONTROL_THEMES.ctaDisabled} shadow-inner hover:bg-white/5 hover:text-neutral-400/60`
+                      : `${CONTROL_THEMES.ctaDisabled} shadow-inner`
                   }`}
                 >
                   {btn.label}
@@ -246,6 +248,7 @@ export default function UnsealAltar({
             </p>
             <Button
               type="button"
+              variant="ghost"
               onClick={onQuickBuyAndOpen}
               disabled={inkBalance < currentConfig.cost}
               className={`w-full max-w-[260px] text-xs h-9 sm:h-10 px-5 font-bold rounded-xl transition-all ${

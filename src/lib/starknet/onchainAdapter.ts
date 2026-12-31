@@ -21,10 +21,12 @@ import {
 } from 'starknet';
 import type { Badge, BadgeShape, PackType } from '@/store/useShowcaseStore';
 import abiJson from './abi.json';
+import badgeSwapAbiJson from './badgeSwapAbi.json';
 import {
   STARKNET_CONFIG,
   getPaymasterRpc,
   getRpcProvider,
+  isBadgeSwapConfigured,
   isContractConfigured,
 } from './config';
 import {
@@ -39,6 +41,7 @@ import {
 } from './badgeCodec';
 import type { EligibilityEntry, ParsedEvmSignature } from './evmSessionWallet';
 import type { StarknetEligibilityEntry } from './starknetWallet';
+import type { SwapOrder, WantRule } from './badgeSwap';
 import type { PendingForgeCommit, PendingPackCommit, VrfProof } from './vrf';
 
 export interface OnchainHydrationPayload {
@@ -80,7 +83,10 @@ export interface TxExecutionResult {
   fallbackReason?: string;
 }
 
+export type ContractTarget = 'game' | 'swap';
+
 export interface ContractCallSpec {
+  target?: ContractTarget;
   method: string;
   args: RawArgsArray;
 }
@@ -152,6 +158,21 @@ function getReadContract(): Contract {
   });
 }
 
+function getSwapReadContract(): Contract {
+  if (!isBadgeSwapConfigured()) {
+    throw new Error('BadgeSwap contract is not deployed yet.');
+  }
+  return new Contract({
+    abi: badgeSwapAbiJson as Abi,
+    address: STARKNET_CONFIG.badgeSwapAddress,
+    providerOrAccount: getRpcProvider(),
+  });
+}
+
+function getReadContractForTarget(target: ContractTarget = 'game'): Contract {
+  return target === 'swap' ? getSwapReadContract() : getReadContract();
+}
+
 function createAccount(address: string, privateKey: string, withPaymaster = false): Account {
   const paymaster = withPaymaster ? getPaymasterRpc() : null;
   const account = new Account({
@@ -169,14 +190,21 @@ function createAccount(address: string, privateKey: string, withPaymaster = fals
   return account;
 }
 
-function getWriteContract(address: string, privateKey: string): Contract {
-  if (!isContractConfigured()) {
+function getWriteContract(
+  address: string,
+  privateKey: string,
+  target: ContractTarget = 'game'
+): Contract {
+  if (target === 'swap' && !isBadgeSwapConfigured()) {
+    throw new Error('BadgeSwap contract is not deployed yet.');
+  }
+  if (target === 'game' && !isContractConfigured()) {
     throw new Error('LootShowcase contract is not deployed yet.');
   }
   const account = createAccount(address, privateKey, false);
   return new Contract({
-    abi: abiJson as Abi,
-    address: STARKNET_CONFIG.contractAddress,
+    abi: (target === 'swap' ? badgeSwapAbiJson : abiJson) as Abi,
+    address: target === 'swap' ? STARKNET_CONFIG.badgeSwapAddress : STARKNET_CONFIG.contractAddress,
     providerOrAccount: account,
   });
 }
@@ -563,15 +591,17 @@ async function executeSelfFundedContractCalls(params: {
 }): Promise<ExecutedBatchResult> {
   const provider = getRpcProvider();
   if (params.calls.length === 1) {
-    const contract = getWriteContract(params.starknetAddress, params.sessionPrivateKey);
-    const { transaction_hash } = await contract.invoke(params.calls[0].method, params.calls[0].args);
+    const spec = params.calls[0];
+    const target = spec.target ?? 'game';
+    const contract = getWriteContract(params.starknetAddress, params.sessionPrivateKey, target);
+    const { transaction_hash } = await contract.invoke(spec.method, spec.args);
     const receipt = await waitForFastReceipt(provider, transaction_hash);
     return { txHash: transaction_hash, receipt, contract, provider };
   }
 
   const readContract = getReadContract();
   const populatedCalls: Call[] = params.calls.map((spec) =>
-    readContract.populate(spec.method, spec.args)
+    getReadContractForTarget(spec.target ?? 'game').populate(spec.method, spec.args)
   );
   const account = createAccount(params.starknetAddress, params.sessionPrivateKey, false);
   const { transaction_hash } = await account.execute(populatedCalls);
@@ -604,7 +634,7 @@ export async function executeContractCalls(params: {
   const account = createAccount(params.starknetAddress, params.sessionPrivateKey, true);
   const readContract = getReadContract();
   const populatedCalls: Call[] = params.calls.map((spec) =>
-    readContract.populate(spec.method, spec.args)
+    getReadContractForTarget(spec.target ?? 'game').populate(spec.method, spec.args)
   );
 
   const runSponsored = async (deployedFlag: boolean): Promise<ExecutedBatchResult> => {
@@ -1124,6 +1154,214 @@ export function buildMintShowcaseCall(): ContractCallSpec {
 
 export function buildTestnetAdvanceDaysCall(days: number): ContractCallSpec {
   return { method: 'testnet_advance_days', args: [days] };
+}
+
+// =============================================================================
+// BadgeSwap P2P Trade Hub Call Builders & Read Helpers
+// =============================================================================
+
+export function buildSetApprovalForAllCall(
+  operator: string,
+  approved: boolean
+): ContractCallSpec {
+  return { target: 'game', method: 'set_approval_for_all', args: [operator, approved] };
+}
+
+export function buildCreateSwapOrderCall(params: {
+  taker: string;
+  offerBadgeId: number;
+  offerQty: number;
+  wantQty: number;
+  wantRules: ReadonlyArray<WantRule>;
+  durationSecs: number;
+}): ContractCallSpec {
+  return {
+    target: 'swap',
+    method: 'create_order',
+    args: [
+      params.taker,
+      params.offerBadgeId,
+      params.offerQty,
+      params.wantQty,
+      params.wantRules.map((r) => ({
+        tier: r.tier,
+        project: r.project,
+        shape: r.shape,
+      })),
+      params.durationSecs,
+    ],
+  };
+}
+
+export function buildFillSwapOrderCall(params: {
+  orderId: number;
+  expectedOfferId: number;
+  expectedOfferQty: number;
+  expectedWantQty: number;
+  takerBadgeId: number;
+}): ContractCallSpec {
+  return {
+    target: 'swap',
+    method: 'fill_order',
+    args: [
+      params.orderId,
+      params.expectedOfferId,
+      params.expectedOfferQty,
+      params.expectedWantQty,
+      params.takerBadgeId,
+    ],
+  };
+}
+
+export function buildCancelSwapOrderCall(orderId: number): ContractCallSpec {
+  return { target: 'swap', method: 'cancel_order', args: [orderId] };
+}
+
+export function buildPruneStaleOrderCall(orderId: number): ContractCallSpec {
+  return { target: 'swap', method: 'prune_stale_order', args: [orderId] };
+}
+
+function toHexAddress(raw: unknown): string {
+  if (raw === undefined || raw === null) return '0x0';
+  try {
+    return `0x${BigInt(raw as bigint | number | string).toString(16)}`;
+  } catch {
+    return String(raw);
+  }
+}
+
+function normalizeRawOrderView(raw: unknown): SwapOrder {
+  const o = raw as Record<string, unknown>;
+  const rawRules = Array.isArray(o.want_rules) ? (o.want_rules as Array<Record<string, unknown>>) : [];
+  return {
+    orderId: Number(o.order_id ?? 0),
+    maker: toHexAddress(o.maker),
+    taker: toHexAddress(o.taker),
+    offerBadgeId: Number(o.offer_badge_id ?? 0),
+    offerQty: Number(o.offer_qty ?? 0),
+    wantQty: Number(o.want_qty ?? 0),
+    wantRules: rawRules.map((r) => ({
+      tier: Number(r.tier ?? 255),
+      project: Number(r.project ?? 255),
+      shape: Number(r.shape ?? 255),
+    })),
+    expiry: Number(o.expiry ?? 0),
+    status: Number(o.status ?? 0),
+    isFillable: Boolean(o.is_fillable),
+    source: 'sepolia',
+  };
+}
+
+export async function fetchIsSwapApproved(ownerAddress: string): Promise<boolean> {
+  if (!isContractConfigured() || !isBadgeSwapConfigured()) return false;
+  const game = getReadContract();
+  const res = await game.call('is_approved_for_all', [
+    ownerAddress,
+    STARKNET_CONFIG.badgeSwapAddress,
+  ], {
+    blockIdentifier: BlockTag.PRE_CONFIRMED,
+  });
+  return Boolean(res);
+}
+
+export async function fetchSwapOrderById(orderId: number): Promise<SwapOrder | null> {
+  if (!isBadgeSwapConfigured()) return null;
+  const swap = getSwapReadContract();
+  let raw: unknown;
+  try {
+    raw = await swap.call('get_order', [orderId], { blockIdentifier: BlockTag.PRE_CONFIRMED });
+  } catch {
+    raw = await swap.call('get_order', [orderId], { blockIdentifier: BlockTag.LATEST });
+  }
+  const order = normalizeRawOrderView(raw);
+  return order.status === 0 ? null : order;
+}
+
+export async function fetchActiveSwapOrders(
+  offset = 0,
+  limit = 50
+): Promise<{ orders: SwapOrder[]; total: number }> {
+  if (!isBadgeSwapConfigured()) return { orders: [], total: 0 };
+  const swap = getSwapReadContract();
+  let raw: unknown;
+  try {
+    raw = await swap.call('get_active_orders', [offset, limit], {
+      blockIdentifier: BlockTag.PRE_CONFIRMED,
+    });
+  } catch {
+    raw = await swap.call('get_active_orders', [offset, limit], {
+      blockIdentifier: BlockTag.LATEST,
+    });
+  }
+  const tuple = raw as [unknown[], bigint | number] | { 0?: unknown[]; 1?: bigint | number };
+  const list = Array.isArray(tuple) ? tuple[0] : tuple?.[0] ?? [];
+  const total = Number(Array.isArray(tuple) ? tuple[1] : tuple?.[1] ?? 0);
+  return {
+    orders: (Array.isArray(list) ? list : []).map(normalizeRawOrderView),
+    total,
+  };
+}
+
+export async function fetchUserSwapOrders(userAddress: string): Promise<SwapOrder[]> {
+  if (!isBadgeSwapConfigured()) return [];
+  const swap = getSwapReadContract();
+  let raw: unknown;
+  try {
+    raw = await swap.call('get_user_orders', [userAddress], {
+      blockIdentifier: BlockTag.PRE_CONFIRMED,
+    });
+  } catch {
+    raw = await swap.call('get_user_orders', [userAddress], {
+      blockIdentifier: BlockTag.LATEST,
+    });
+  }
+  return (Array.isArray(raw) ? raw : []).map(normalizeRawOrderView);
+}
+
+export async function fetchIncomingSwapOffers(
+  takerAddress: string,
+  offset = 0,
+  limit = 50
+): Promise<{ orders: SwapOrder[]; total: number }> {
+  if (!isBadgeSwapConfigured()) return { orders: [], total: 0 };
+  const swap = getSwapReadContract();
+  let raw: unknown;
+  try {
+    raw = await swap.call('get_incoming_offers', [takerAddress, offset, limit], {
+      blockIdentifier: BlockTag.PRE_CONFIRMED,
+    });
+  } catch {
+    raw = await swap.call('get_incoming_offers', [takerAddress, offset, limit], {
+      blockIdentifier: BlockTag.LATEST,
+    });
+  }
+  const tuple = raw as [unknown[], bigint | number] | { 0?: unknown[]; 1?: bigint | number };
+  const list = Array.isArray(tuple) ? tuple[0] : tuple?.[0] ?? [];
+  const total = Number(Array.isArray(tuple) ? tuple[1] : tuple?.[1] ?? 0);
+  return {
+    orders: (Array.isArray(list) ? list : []).map(normalizeRawOrderView),
+    total,
+  };
+}
+
+export async function parseOrderCreatedFromReceipt(
+  provider: RpcProvider,
+  receipt: GetTransactionReceiptResponse,
+  txHash: string
+): Promise<number | null> {
+  if (!isBadgeSwapConfigured()) return null;
+  const swap = getSwapReadContract();
+  const events = await findParsedEventsWithRetry(
+    provider,
+    swap,
+    txHash,
+    receipt,
+    'OrderCreated'
+  );
+  const evt = events[0];
+  if (!evt) return null;
+  const orderId = Number(evt.order_id ?? 0);
+  return orderId > 0 ? orderId : null;
 }
 
 export async function executeClaimDailyFaucet(

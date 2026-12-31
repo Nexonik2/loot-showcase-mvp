@@ -124,6 +124,8 @@ const cfgMod = await server.ssrLoadModule('/src/lib/starknet/config.ts');
 const queueMod = await server.ssrLoadModule('/src/lib/starknet/txQueue.ts');
 const vrfMod = await server.ssrLoadModule('/src/lib/starknet/vrf.ts');
 const vrfServer = await import('../server/vrfSigner.mjs');
+const swapMod = await server.ssrLoadModule('/src/lib/starknet/badgeSwap.ts');
+const codecMod = await server.ssrLoadModule('/src/lib/starknet/badgeCodec.ts');
 const chainStoreMod = await server.ssrLoadModule('/src/store/useChainStore.ts');
 const showcaseStoreMod = await server.ssrLoadModule('/src/store/useShowcaseStore.ts');
 
@@ -995,5 +997,110 @@ describe('5. ECVRF parity (TS <-> Server <-> Cairo pinned vector) & reveal handl
       s: VEC.s,
     });
     assert.equal(packOk.body.output, VEC.output);
+  });
+});
+
+describe('6. BadgeSwap multi-contract routing & WantRule parity', () => {
+  it('routes [LootShowcase.set_approval_for_all, BadgeSwap.create_order] to distinct contract addresses', async () => {
+    const populatedTargets = [];
+    const executedCalls = [];
+    await withPatchedPrototypes(
+      [
+        [
+          Contract.prototype,
+          'populate',
+          function (entrypoint, calldata) {
+            const addr = this.address;
+            populatedTargets.push({ address: addr, entrypoint, calldata });
+            return { contractAddress: addr, entrypoint, calldata: Array.isArray(calldata) ? calldata : [] };
+          },
+        ],
+        [
+          Account.prototype,
+          'executePaymasterTransaction',
+          async (calls) => {
+            executedCalls.push(...calls);
+            return { transaction_hash: '0xswap_multi_tx' };
+          },
+        ],
+        [
+          RpcProvider.prototype,
+          'waitForTransaction',
+          async () => ({ execution_status: 'SUCCEEDED', finality_status: 'PRE_CONFIRMED' }),
+        ],
+      ],
+      async () => {
+        const calls = [
+          adapter.buildSetApprovalForAllCall(cfgMod.STARKNET_CONFIG.badgeSwapAddress, true),
+          adapter.buildCreateSwapOrderCall({
+            taker: '0x0',
+            offerBadgeId: 256,
+            offerQty: 1,
+            wantQty: 1,
+            wantRules: [{ tier: 5, project: 0, shape: swapMod.ANY_FILTER }],
+            durationSecs: 3600,
+          }),
+        ];
+        const res = await adapter.executeContractCalls({
+          starknetAddress: TEST_SESSION_ADDR,
+          sessionPrivateKey: TEST_SESSION_PRIV,
+          calls,
+          execOpts: { usePaymaster: true, isSessionDeployed: true },
+        });
+        assert.equal(res.txHash, '0xswap_multi_tx');
+        assert.equal(executedCalls.length, 2);
+        assert.equal(
+          BigInt(executedCalls[0].contractAddress),
+          BigInt(cfgMod.STARKNET_CONFIG.contractAddress)
+        );
+        assert.equal(executedCalls[0].entrypoint, 'set_approval_for_all');
+        assert.equal(
+          BigInt(executedCalls[1].contractAddress),
+          BigInt(cfgMod.STARKNET_CONFIG.badgeSwapAddress)
+        );
+        assert.equal(executedCalls[1].entrypoint, 'create_order');
+      }
+    );
+  });
+
+  it('matches Cairo WantRule wildcard & synergy semantics exactly', () => {
+    const t3RealmsCircle = codecMod.encodeBadgeId(3, 'realms', 'circle');
+    const t3RealmsSquare = codecMod.encodeBadgeId(3, 'realms', 'square');
+    const t3TreasureCircle = codecMod.encodeBadgeId(3, 'treasure', 'circle');
+    const t3Wildcard = codecMod.encodeBadgeId(3, 'wildcard', 'wildcard');
+    const t4Wildcard = codecMod.encodeBadgeId(4, 'wildcard', 'wildcard');
+
+    assert.equal(
+      swapMod.validateWantRule({ tier: 3, project: 16, shape: 0 }).valid,
+      false
+    );
+    assert.equal(
+      swapMod.validateWantRule({ tier: 3, project: 0, shape: 4 }).valid,
+      false
+    );
+    assert.equal(
+      swapMod.validateWantRule({ tier: 3, project: 16, shape: 4 }).valid,
+      true
+    );
+
+    const projRule = { tier: 3, project: 0, shape: 255 };
+    assert.equal(swapMod.badgeMatchesWantRule(t3RealmsCircle, projRule), true);
+    assert.equal(swapMod.badgeMatchesWantRule(t3RealmsSquare, projRule), true);
+    assert.equal(swapMod.badgeMatchesWantRule(t3TreasureCircle, projRule), false);
+    assert.equal(swapMod.badgeMatchesWantRule(t3Wildcard, projRule), false);
+
+    const shapeRule = { tier: 3, project: 255, shape: 0 };
+    assert.equal(swapMod.badgeMatchesWantRule(t3RealmsCircle, shapeRule), true);
+    assert.equal(swapMod.badgeMatchesWantRule(t3TreasureCircle, shapeRule), true);
+    assert.equal(swapMod.badgeMatchesWantRule(t3Wildcard, shapeRule), false);
+
+    const tierWcRule = { tier: 3, project: 16, shape: 4 };
+    assert.equal(swapMod.badgeMatchesWantRule(t3Wildcard, tierWcRule), true);
+    assert.equal(swapMod.badgeMatchesWantRule(t4Wildcard, tierWcRule), false);
+    assert.equal(swapMod.badgeMatchesWantRule(t3RealmsCircle, tierWcRule), false);
+
+    const tierOnly = { tier: 3, project: 255, shape: 255 };
+    assert.equal(swapMod.badgeMatchesWantRule(t3RealmsCircle, tierOnly), true);
+    assert.equal(swapMod.badgeMatchesWantRule(t3Wildcard, tierOnly), true);
   });
 });

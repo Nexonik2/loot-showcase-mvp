@@ -208,6 +208,7 @@ export default function PacksInventory({ onOpenInShrine }: PacksInventoryProps) 
                 <div className="flex items-center gap-2 ml-auto">
                   <Button
                     size="sm"
+                    variant="ghost"
                     disabled={!canAfford}
                     onClick={() => {
                       if (chainMode === 'sepolia') {

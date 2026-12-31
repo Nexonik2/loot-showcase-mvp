@@ -9,6 +9,9 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
 const GOLDEN_CAIRO_TEST_ROOT = '0x3a1aa19e3e250fecad4949eb7bf5d12d3cb0b676d3a1347255481533dbba8ae';
+const MAX_HOLDER_MULT_BPS = 20000;
+const MAX_STARTER_INK = 10000;
+const MAX_STARTER_PACKS = 20;
 const TIER_NAMES = ['Initiate', 'Explorer', 'Veteran', 'Whale'];
 const EVM_ADDRESS_RE = /^0x[0-9a-f]{40}$/;
 
@@ -147,9 +150,9 @@ function inferTierCode(entry) {
   if (label.includes('initiate')) return 0;
 
   const multBps = Number(entry.multBps);
-  if (multBps >= 25000) return 3;
-  if (multBps >= 20000) return 2;
-  if (multBps >= 15000) return 1;
+  if (multBps >= 19000) return 3;
+  if (multBps >= 16500) return 2;
+  if (multBps >= 14500) return 1;
   return 0;
 }
 
@@ -178,17 +181,19 @@ function validateAndNormalizeEntry(raw, cfg, sourceLabel) {
   const starterAdv = Number(raw.starterAdv);
   const starterDeg = Number(raw.starterDeg);
 
-  if (!Number.isInteger(multBps) || multBps < 10000 || multBps > 25000) {
-    throw new Error(`Invalid multBps=${raw.multBps} for ${address} in ${sourceLabel}`);
+  if (!Number.isInteger(multBps) || multBps < 10000 || multBps > MAX_HOLDER_MULT_BPS) {
+    throw new Error(
+      `Invalid multBps=${raw.multBps} for ${address} in ${sourceLabel} (expected 10000..${MAX_HOLDER_MULT_BPS})`
+    );
   }
-  for (const [k, v] of [
-    ['starterInk', starterInk],
-    ['starterExp', starterExp],
-    ['starterAdv', starterAdv],
-    ['starterDeg', starterDeg],
+  for (const [k, v, max] of [
+    ['starterInk', starterInk, MAX_STARTER_INK],
+    ['starterExp', starterExp, MAX_STARTER_PACKS],
+    ['starterAdv', starterAdv, MAX_STARTER_PACKS],
+    ['starterDeg', starterDeg, MAX_STARTER_PACKS],
   ]) {
-    if (!Number.isInteger(v) || v < 0) {
-      throw new Error(`Invalid ${k}=${v} for ${address} in ${sourceLabel}`);
+    if (!Number.isInteger(v) || v < 0 || v > max) {
+      throw new Error(`Invalid ${k}=${v} for ${address} in ${sourceLabel} (expected 0..${max})`);
     }
   }
 
