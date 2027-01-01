@@ -188,7 +188,9 @@ export default function UnsealAltar({
               className="w-1.5 h-1.5 rounded-full"
               style={{ backgroundColor: packVis.accent }}
             />
-            <span>Attuned: {activeBiasLabel} (50%)</span>
+            <span>
+              Attuned: {activeBiasLabel} ({currentConfig.biasPct}%)
+            </span>
           </div>
         )}
       </div>
@@ -274,7 +276,7 @@ export default function UnsealAltar({
 
         {/* Wildcard Info Tag */}
         <div className="flex items-center justify-center text-[11px] text-amber-300/80 mt-2 font-medium">
-          <span>5 badges per pack · 5% wildcard chance</span>
+          <span>5 badges per pack · {currentConfig.wildcardPct}% wildcard chance</span>
         </div>
       </div>
     </div>

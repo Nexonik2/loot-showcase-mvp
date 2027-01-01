@@ -221,7 +221,7 @@ fn sorted_pair(a: felt252, b: felt252) -> felt252 {
 }
 
 fn vec_evm_root() -> felt252 {
-    sorted_pair(compute_eligibility_leaf(vec_evm(), 25000, 600, 1, 1, 1), VEC_SIBLING)
+    sorted_pair(compute_eligibility_leaf(vec_evm(), 20000, 600, 1, 1, 1), VEC_SIBLING)
 }
 
 fn deploy_stack_with_roots(
@@ -545,7 +545,7 @@ mod RerollPlayer {
         fn prepare(ref self: ContractState, target: ContractAddress) {
             self.target.write(target);
             let ls = ILootShowcaseDispatcher { contract_address: target };
-            ls.claim_daily_faucet(); // 165 INK on day 1
+            ls.claim_daily_faucet(); // 330 INK on day 1
             ls.buy_packs(PACK_EXPLORER, 1);
         }
         fn commit_pack(ref self: ContractState) -> u64 {
@@ -733,7 +733,7 @@ fn adv_commit_open_packs_bounds_type_and_bias() {
     assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 1, 4), 'Invalid shape bias');
     assert_err(sd(c).commit_open_packs(PACK_EXPLORER, 1, 254), 'Invalid shape bias');
     assert_err(sd(c).commit_open_packs(PACK_DEGEN, 1, 16), 'Invalid project bias');
-    assert_err(sd(c).commit_open_packs(PACK_ADVENTURER, 1, 0), 'Adventurer pack is unbiased');
+    assert_err(sd(c).commit_open_packs(PACK_ADVENTURER, 1, 16), 'Invalid project bias');
     assert(raw(c, stash_slot(alice())) == before, 'stash mutated on revert');
 
     seed_stash(c, alice(), 2, 0, 0);
@@ -746,14 +746,14 @@ fn adv_commit_open_packs_bounds_type_and_bias() {
 #[feature("safe_dispatcher")]
 fn adv_buy_packs_bounds_and_insufficient_ink() {
     let c = deploy_default();
-    seed_ink(c, alice(), 149);
+    seed_ink(c, alice(), 199);
     start_cheat_caller_address(c, alice());
     assert_err(sd(c).buy_packs(PACK_EXPLORER, 0), 'Invalid pack count');
     assert_err(sd(c).buy_packs(PACK_EXPLORER, 21), 'Invalid pack count');
     assert_err(sd(c).buy_packs(PACK_EXPLORER, 0xffffffff), 'Invalid pack count');
     assert_err(sd(c).buy_packs(3, 1), 'Invalid pack type');
     assert_err(sd(c).buy_packs(PACK_EXPLORER, 1), 'Insufficient INK');
-    assert(ink_of(c, alice()) == 149, 'ink mutated on revert');
+    assert(ink_of(c, alice()) == 199, 'ink mutated on revert');
 }
 
 // =====================================================================================
@@ -776,25 +776,25 @@ fn adv_evm_signature_malleability_and_range_checks() {
     let proof = array![VEC_SIBLING];
     start_cheat_caller_address(c, alice());
     // High-s twin (r, N - s, !y) -> rejected by corelib low-s rule
-    assert_err(align_vec(c, r, SECP_N - s, !y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, r, SECP_N - s, !y, vec_evm(), 20000, 600, proof.span()), 'Signature out of range');
     // Zero / out-of-range r and s
-    assert_err(align_vec(c, 0, s, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
-    assert_err(align_vec(c, r, 0, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
-    assert_err(align_vec(c, SECP_N, s, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
-    assert_err(align_vec(c, r, SECP_N, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, 0, s, y, vec_evm(), 20000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, r, 0, y, vec_evm(), 20000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, SECP_N, s, y, vec_evm(), 20000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, r, SECP_N, y, vec_evm(), 20000, 600, proof.span()), 'Signature out of range');
     let max: u256 = core::num::traits::Bounded::MAX;
-    assert_err(align_vec(c, max, max, y, vec_evm(), 25000, 600, proof.span()), 'Signature out of range');
+    assert_err(align_vec(c, max, max, y, vec_evm(), 20000, 600, proof.span()), 'Signature out of range');
     // Wrong y_parity recovers a different key
-    assert_err_any(align_vec(c, r, s, !y, vec_evm(), 25000, 600, proof.span()));
+    assert_err_any(align_vec(c, r, s, !y, vec_evm(), 20000, 600, proof.span()));
     // Zero EthAddress
     let zero_eth: EthAddress = 0.try_into().unwrap();
-    assert_err(align_vec(c, r, s, y, zero_eth, 25000, 600, proof.span()), 'Invalid signature');
+    assert_err(align_vec(c, r, s, y, zero_eth, 20000, 600, proof.span()), 'Invalid signature');
     // After all failures the legit alignment still works exactly once
-    align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()).unwrap();
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Player already aligned');
+    align_vec(c, r, s, y, vec_evm(), 20000, 600, proof.span()).unwrap();
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 600, proof.span()), 'Player already aligned');
     stop_cheat_caller_address(c);
     start_cheat_caller_address(c, bob());
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()), 'EVM wallet already claimed');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 600, proof.span()), 'EVM wallet already claimed');
 }
 
 #[test]
@@ -804,7 +804,7 @@ fn adv_evm_signature_bound_to_caller() {
     let (r, s, y) = sign_vec_evm(alice(), c, chain_id);
     start_cheat_caller_address(c, bob());
     let proof = array![VEC_SIBLING];
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Invalid signature');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 600, proof.span()), 'Invalid signature');
 }
 
 #[test]
@@ -815,23 +815,24 @@ fn adv_evm_merkle_tampering_rejected() {
     let (r, s, y) = sign_vec_evm(alice(), c, chain_id);
     start_cheat_caller_address(c, alice());
     let ok = array![VEC_SIBLING];
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25001, 600, ok.span()), 'Invalid holder multiplier');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20001, 600, ok.span()), 'Invalid holder multiplier');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, ok.span()), 'Invalid holder multiplier');
     assert_err(align_vec(c, r, s, y, vec_evm(), 9999, 600, ok.span()), 'Invalid holder multiplier');
     assert_err(align_vec(c, r, s, y, vec_evm(), 65535, 600, ok.span()), 'Invalid holder multiplier');
-    assert_err(align_vec(c, r, s, y, vec_evm(), 24999, 600, ok.span()), 'Invalid Merkle proof');
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 601, ok.span()), 'Invalid Merkle proof');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 19999, 600, ok.span()), 'Invalid Merkle proof');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 601, ok.span()), 'Invalid Merkle proof');
     let bad_sib = array![VEC_SIBLING + 1];
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, bad_sib.span()), 'Invalid Merkle proof');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 600, bad_sib.span()), 'Invalid Merkle proof');
     let extra = array![VEC_SIBLING, 0x1];
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, extra.span()), 'Invalid Merkle proof');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 600, extra.span()), 'Invalid Merkle proof');
     let empty: Array<felt252> = array![];
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, empty.span()), 'Invalid Merkle proof');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 600, empty.span()), 'Invalid Merkle proof');
     // Supplying the root itself / the leaf as a proof element
     let root_as_proof = array![vec_evm_root()];
-    assert_err(align_vec(c, r, s, y, vec_evm(), 25000, 600, root_as_proof.span()), 'Invalid Merkle proof');
+    assert_err(align_vec(c, r, s, y, vec_evm(), 20000, 600, root_as_proof.span()), 'Invalid Merkle proof');
     // Tampered starter packs (5th..7th leaf fields)
     assert_err(
-        sd(c).align_evm_wallet(vec_evm(), r, s, y, 25000, 600, 2, 1, 1, ok.span()),
+        sd(c).align_evm_wallet(vec_evm(), r, s, y, 20000, 600, 2, 1, 1, ok.span()),
         'Invalid Merkle proof',
     );
     assert(!d(c).is_evm_aligned(vec_evm()), 'no partial alignment');
@@ -888,16 +889,16 @@ fn adv_evm_signature_bound_to_chain_and_contract() {
 
     // Cross-contract replay fails
     start_cheat_caller_address(c2, alice());
-    assert_err(align_vec(c2, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Invalid signature');
+    assert_err(align_vec(c2, r, s, y, vec_evm(), 20000, 600, proof.span()), 'Invalid signature');
     stop_cheat_caller_address(c2);
 
     // Cross-chain replay fails
     cheat_chain_id(c1, 'SN_MAIN', CheatSpan::TargetCalls(1));
     start_cheat_caller_address(c1, alice());
-    assert_err(align_vec(c1, r, s, y, vec_evm(), 25000, 600, proof.span()), 'Invalid signature');
+    assert_err(align_vec(c1, r, s, y, vec_evm(), 20000, 600, proof.span()), 'Invalid signature');
 
     // Original domain succeeds
-    d(c1).align_evm_wallet(vec_evm(), r, s, y, 25000, 600, 1, 1, 1, proof.span());
+    d(c1).align_evm_wallet(vec_evm(), r, s, y, 20000, 600, 1, 1, 1, proof.span());
     assert(d(c1).is_evm_aligned(vec_evm()), 'valid domain aligns');
 }
 
@@ -946,19 +947,23 @@ fn adv_starknet_always_valid_wallet_still_needs_merkle_leaf() {
     let empty: Array<felt252> = array![];
     start_cheat_caller_address(c, alice());
     assert_err(
-        sd(c).align_starknet_wallet(w, empty.span(), 25000, 1_000_000, 20, 20, 20, empty.span()),
+        sd(c).align_starknet_wallet(w, empty.span(), 20000, 1_000_000, 20, 20, 20, empty.span()),
         'Starter reward exceeds cap',
     );
     assert_err(
-        sd(c).align_starknet_wallet(w, empty.span(), 25000, 10_000, 21, 0, 0, empty.span()),
+        sd(c).align_starknet_wallet(w, empty.span(), 20000, 10_000, 21, 0, 0, empty.span()),
         'Starter reward exceeds cap',
     );
     assert_err(
-        sd(c).align_starknet_wallet(w, empty.span(), 25000, 10_000, 20, 20, 20, empty.span()),
+        sd(c).align_starknet_wallet(w, empty.span(), 20000, 10_000, 20, 20, 20, empty.span()),
         'Invalid Merkle proof',
     );
     assert_err(
-        sd(c).align_starknet_wallet(w, empty.span(), 25001, 0, 0, 0, 0, empty.span()),
+        sd(c).align_starknet_wallet(w, empty.span(), 20001, 0, 0, 0, 0, empty.span()),
+        'Invalid holder multiplier',
+    );
+    assert_err(
+        sd(c).align_starknet_wallet(w, empty.span(), 25000, 0, 0, 0, 0, empty.span()),
         'Invalid holder multiplier',
     );
 }
@@ -1016,7 +1021,7 @@ fn adv_cross_lane_leaf_replay_rejected_with_distinct_roots() {
     let proof = array![VEC_SIBLING];
     let empty: Array<felt252> = array![];
     assert_err(
-        sd(c).align_starknet_wallet(evm_as_sn, empty.span(), 25000, 600, 1, 1, 1, proof.span()),
+        sd(c).align_starknet_wallet(evm_as_sn, empty.span(), 20000, 600, 1, 1, 1, proof.span()),
         'Invalid Merkle proof',
     );
 }
@@ -1029,15 +1034,15 @@ fn info_lane_leaves_lack_domain_separation() {
     let c = deploy_with_roots(vec_evm_root(), vec_evm_root());
     let evm_as_sn: ContractAddress = addr(0xfcad0b19bb29d4674531d6f115237e16afce377c);
     assert(
-        compute_eligibility_leaf(vec_evm(), 25000, 600, 1, 1, 1) == compute_starknet_eligibility_leaf(
-            evm_as_sn, 25000, 600, 1, 1, 1,
+        compute_eligibility_leaf(vec_evm(), 20000, 600, 1, 1, 1) == compute_starknet_eligibility_leaf(
+            evm_as_sn, 20000, 600, 1, 1, 1,
         ),
         'leaf layouts identical',
     );
     start_cheat_caller_address(c, evm_as_sn);
     let proof = array![VEC_SIBLING];
     let empty: Array<felt252> = array![];
-    d(c).align_starknet_wallet(evm_as_sn, empty.span(), 25000, 600, 1, 1, 1, proof.span());
+    d(c).align_starknet_wallet(evm_as_sn, empty.span(), 20000, 600, 1, 1, 1, proof.span());
     assert(d(c).is_starknet_aligned(evm_as_sn), 'cross-lane leaf accepted');
 }
 
@@ -1253,8 +1258,13 @@ fn info_inscribe_overwrites_slot_and_destroys_previous_badge() {
 #[feature("safe_dispatcher")]
 fn fuzz_calendar_day_bounds(day: u8) {
     let c = deploy_default();
-    set_day(c, 40);
-    start_cheat_caller_address(c, alice());
+    let mut i: u8 = 1;
+    while i <= 40 {
+        set_day(c, i.into());
+        start_cheat_caller_address(c, alice());
+        d(c).claim_daily_faucet();
+        i += 1;
+    }
     let before = raw(c, state_slot(alice()));
     let res = sd(c).claim_calendar_day(day);
     if day >= 1 && day <= 40 {
@@ -1270,11 +1280,15 @@ fn fuzz_calendar_day_bounds(day: u8) {
 #[feature("safe_dispatcher")]
 fn adv_calendar_future_day_locked() {
     let c = deploy_default();
-    set_day(c, 5);
+    // [REGRESSION M-01] Day 1 with 0 check-ins is locked; jumping to Day 20 with 1 check-in only unlocks Day 1.
+    set_day(c, 1);
     start_cheat_caller_address(c, alice());
-    assert_err(sd(c).claim_calendar_day(6), 'Calendar day locked');
+    assert_err(sd(c).claim_calendar_day(1), 'Calendar day locked');
+    set_day(c, 20);
+    d(c).claim_daily_faucet(); // total_checkins = 1
+    assert_err(sd(c).claim_calendar_day(2), 'Calendar day locked');
     assert_err(sd(c).claim_calendar_day(40), 'Calendar day locked');
-    d(c).claim_calendar_day(5);
+    d(c).claim_calendar_day(1);
 }
 
 #[test]
@@ -1301,7 +1315,7 @@ fn adv_before_season_start_everything_reverts_without_underflow() {
         );
         assert_err(sd(c).inscribe_slot(1, T5_P0_S0), 'Season has not started');
         assert_err(
-            sd(c).align_evm_wallet(vec_evm(), 1, 1, true, 25000, 600, 1, 1, 1, proof.span()),
+            sd(c).align_evm_wallet(vec_evm(), 1, 1, true, 20000, 600, 1, 1, 1, proof.span()),
             'Season has not started',
         );
         assert_err(
@@ -1375,7 +1389,7 @@ fn adv_streak_resets_on_new_season_week_and_accumulates_within_week() {
 #[test]
 #[fuzzer(runs: 256, seed: 0xb175)]
 fn fuzz_player_state_packing_roundtrip(
-    ink: u64, lcd: u8, streak: u8, mult: u16, boost: u8, mask: u64, flags: u8,
+    ink: u64, lcd: u8, streak: u8, mult: u16, boost: u8, fcd: u8, tc: u8, mask: u64, flags: u8,
 ) {
     let st = PlayerState {
         ink_balance: ink,
@@ -1383,6 +1397,8 @@ fn fuzz_player_state_packing_roundtrip(
         current_streak: streak,
         holder_mult_bps: mult,
         calendar_boost_pct: boost,
+        first_claim_day: fcd,
+        total_checkins: tc,
         calendar_claimed_mask: mask & 0xffffffffff,
         shiny: (flags & 1) != 0,
         aligned: (flags & 2) != 0,
@@ -1401,6 +1417,8 @@ fn adv_player_state_max_fields_do_not_bleed() {
         current_streak: 0xff,
         holder_mult_bps: 0xffff,
         calendar_boost_pct: 0xff,
+        first_claim_day: 0xff,
+        total_checkins: 0xff,
         calendar_claimed_mask: 0xffffffffff,
         shiny: true,
         aligned: true,
@@ -1414,6 +1432,14 @@ fn adv_player_state_max_fields_do_not_bleed() {
     z.ink_balance = 0xffffffffffffffff;
     let r = PlayerStateStorePacking::unpack(PlayerStateStorePacking::pack(z));
     assert(r.last_claim_day == 0 && r.ink_balance == 0xffffffffffffffff, 'ink bleed');
+    let mut z2 = default_player_state();
+    z2.first_claim_day = 0xff;
+    let r2 = PlayerStateStorePacking::unpack(PlayerStateStorePacking::pack(z2));
+    assert(r2.calendar_boost_pct == 0 && r2.first_claim_day == 0xff && r2.total_checkins == 0, 'fcd bleed');
+    let mut z3 = default_player_state();
+    z3.total_checkins = 0xff;
+    let r3 = PlayerStateStorePacking::unpack(PlayerStateStorePacking::pack(z3));
+    assert(r3.first_claim_day == 0 && r3.total_checkins == 0xff && r3.calendar_claimed_mask == 0, 'tc bleed');
 }
 
 #[test]
@@ -1690,17 +1716,23 @@ fn adv_badges_frozen_after_day_50_and_post_season_lifecycle() {
 
 #[test]
 fn info_sybil_funnel_calendar_wildcards_into_main_account() {
-    // [INFO/MEDIUM] Unaligned fresh addresses can claim faucet + calendar rewards and funnel the
-    // transferable badges to one account (INK is soulbound, badges are not).
+    // [INFO/MEDIUM] With M-01 sequential gating + early_ramp Day 6 T4 wildcard, sybils must now
+    // check in across 6 distinct days (instead of 1) to funnel the transferable wildcard.
     let c = deploy_default();
-    set_day(c, 12);
     let main = carol();
     let e: Array<felt252> = array![];
     for i in 1..6_u32 {
         let sybil: ContractAddress = addr(0x5b11_0000 + i.into());
+        let mut day: u8 = 1;
+        while day <= 6 {
+            set_day(c, day.into());
+            start_cheat_caller_address(c, sybil);
+            d(c).claim_daily_faucet();
+            stop_cheat_caller_address(c);
+            day += 1;
+        }
         start_cheat_caller_address(c, sybil);
-        d(c).claim_daily_faucet();
-        d(c).claim_calendar_day(12); // free T4 Wildcard
+        d(c).claim_calendar_day(6); // early_ramp free T4 Wildcard
         d(c).safe_transfer_from(sybil, main, T4_WILD.into(), 1, e.span());
         stop_cheat_caller_address(c);
     }
@@ -1754,24 +1786,24 @@ fn adv_starter_reward_caps_zero_owner_and_two_step_ownership() {
     assert(d(c).get_vrf_public_key() == (VRF_PK_X, VRF_PK_Y), 'initial vrf pk');
 
     // Starter reward caps enforced even with owner-published root
-    let over_ink_leaf = compute_starknet_eligibility_leaf(owner(), 25000, 10001, 20, 20, 20);
+    let over_ink_leaf = compute_starknet_eligibility_leaf(owner(), 20000, 10001, 20, 20, 20);
     start_cheat_caller_address(c, owner());
     assert_err(sd(c).set_vrf_public_key(0, 0), 'Invalid VRF public key');
     assert_err(sd(c).set_vrf_public_key(1, 1), 'Invalid VRF public key');
     d(c).set_starknet_eligibility_merkle_root(over_ink_leaf);
     let e: Array<felt252> = array![];
     assert_err(
-        sd(c).align_starknet_wallet(owner(), e.span(), 25000, 10001, 20, 20, 20, e.span()),
+        sd(c).align_starknet_wallet(owner(), e.span(), 20000, 10001, 20, 20, 20, e.span()),
         'Starter reward exceeds cap',
     );
     assert_err(
-        sd(c).align_starknet_wallet(owner(), e.span(), 25000, 10000, 21, 0, 0, e.span()),
+        sd(c).align_starknet_wallet(owner(), e.span(), 20000, 10000, 21, 0, 0, e.span()),
         'Starter reward exceeds cap',
     );
     // Max-capped values succeed
-    let capped_leaf = compute_starknet_eligibility_leaf(owner(), 25000, 10000, 20, 20, 20);
+    let capped_leaf = compute_starknet_eligibility_leaf(owner(), 20000, 10000, 20, 20, 20);
     d(c).set_starknet_eligibility_merkle_root(capped_leaf);
-    d(c).align_starknet_wallet(owner(), e.span(), 25000, 10000, 20, 20, 20, e.span());
+    d(c).align_starknet_wallet(owner(), e.span(), 20000, 10000, 20, 20, 20, e.span());
     assert(ink_of(c, owner()) == 10000, 'capped ink');
 
     // Two-step ownership transfer
@@ -2159,10 +2191,8 @@ fn fuzz_gacha_bias_never_changes_skeleton(
     let pack_type = pack_sel % 3;
     let (ba, bb) = if pack_type == PACK_EXPLORER {
         (bias_a % 4, bias_b % 4)
-    } else if pack_type == PACK_DEGEN {
-        (bias_a % 16, bias_b % 16)
     } else {
-        (NONE_BIAS, NONE_BIAS)
+        (bias_a % 16, bias_b % 16)
     };
     let sk = expand_pack_skeletons(entropy, player, pack_type, nonce);
     for i in 0..5_usize {
@@ -2178,17 +2208,16 @@ fn fuzz_gacha_bias_never_changes_skeleton(
         assert(ta >= 2, 'T1 dropped from pack');
         if pack_type == PACK_EXPLORER {
             assert(ta >= 4, 'explorer tier range');
-        } else if pack_type == PACK_ADVENTURER {
-            assert(ta >= 3, 'adventurer tier range');
         }
         if !s.is_wildcard && s.bias_hit {
-            if pack_type == PACK_DEGEN {
-                assert(pa == ba, 'degen bias hit');
+            if pack_type == PACK_DEGEN || pack_type == PACK_ADVENTURER {
+                assert(pa == ba, 'proj bias hit');
             } else if pack_type == PACK_EXPLORER {
                 assert(sa == ba, 'explorer bias hit');
             }
         }
-        if !s.is_wildcard && !s.bias_hit && pack_type == PACK_DEGEN {
+        if !s.is_wildcard && !s.bias_hit
+            && (pack_type == PACK_DEGEN || pack_type == PACK_ADVENTURER) {
             assert(pa != ba, 'bias miss leaked bias');
         }
     }

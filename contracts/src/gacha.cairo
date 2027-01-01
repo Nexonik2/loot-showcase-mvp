@@ -17,25 +17,27 @@ pub struct BadgeSkeleton {
 
 fn roll_tier(pack_type: u8, r100: u8) -> u8 {
     if pack_type == PACK_EXPLORER {
-        if r100 < 80 {
+        if r100 < 65 {
             5
         } else {
             4
         }
     } else if pack_type == PACK_ADVENTURER {
-        if r100 < 65 {
+        if r100 < 49 {
             5
-        } else if r100 < 95 {
+        } else if r100 < 84 {
             4
-        } else {
+        } else if r100 < 98 {
             3
+        } else {
+            2
         }
     } else if pack_type == PACK_DEGEN {
-        if r100 < 45 {
+        if r100 < 35 {
             5
-        } else if r100 < 90 {
+        } else if r100 < 73 {
             4
-        } else if r100 < 99 {
+        } else if r100 < 95 {
             3
         } else {
             2
@@ -73,6 +75,19 @@ pub fn expand_pack_skeletons(
     w1_block /= two42;
     words.append((w1_block & mask42).try_into().unwrap());
 
+    let wc_threshold: u8 = if pack_type == PACK_ADVENTURER {
+        10
+    } else {
+        5
+    };
+    let bias_threshold: u8 = if pack_type == PACK_EXPLORER {
+        80
+    } else if pack_type == PACK_ADVENTURER {
+        15
+    } else {
+        45
+    };
+
     let mut skeletons: Array<BadgeSkeleton> = array![];
     let mut i: usize = 0;
     while i < 5 {
@@ -84,8 +99,8 @@ pub fn expand_pack_skeletons(
         let r_wc: u8 = (word % 100).try_into().unwrap();
         word /= 100;
 
-        let bias_hit: bool = (word % 2) == 0;
-        word /= 2;
+        let r_bias: u8 = (word % 100).try_into().unwrap();
+        word /= 100;
 
         let proj_raw: u8 = (word % 240).try_into().unwrap(); // 240 = lcm(16, 15) -> zero modulo bias!
         word /= 240;
@@ -96,8 +111,8 @@ pub fn expand_pack_skeletons(
             .append(
                 BadgeSkeleton {
                     tier: roll_tier(pack_type, r_tier),
-                    is_wildcard: r_wc < 5,
-                    bias_hit,
+                    is_wildcard: r_wc < wc_threshold,
+                    bias_hit: r_bias < bias_threshold,
                     fallback_proj_full: proj_raw % NUM_PROJECTS,
                     fallback_proj_alt: proj_raw % (NUM_PROJECTS - 1),
                     fallback_shape_full: shape_raw % NUM_SHAPES,
@@ -118,7 +133,8 @@ pub fn resolve_skeleton_badge_id(
         return encode_badge_id(skeleton.tier, WILDCARD_PROJECT, WILDCARD_SHAPE);
     }
 
-    let project: u8 = if pack_type == PACK_DEGEN && bias < NUM_PROJECTS {
+    let project: u8 = if (pack_type == PACK_DEGEN || pack_type == PACK_ADVENTURER)
+        && bias < NUM_PROJECTS {
         if skeleton.bias_hit {
             bias
         } else if skeleton.fallback_proj_alt < bias {
@@ -155,9 +171,7 @@ pub fn validate_pack_bias(pack_type: u8, bias: u8) {
     }
     if pack_type == PACK_EXPLORER {
         assert(bias < NUM_SHAPES, 'Invalid shape bias');
-    } else if pack_type == PACK_DEGEN {
-        assert(bias < NUM_PROJECTS, 'Invalid project bias');
     } else {
-        assert(bias == NONE_BIAS, 'Adventurer pack is unbiased');
+        assert(bias < NUM_PROJECTS, 'Invalid project bias');
     }
 }

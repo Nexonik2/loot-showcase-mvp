@@ -48,6 +48,8 @@ export interface OnchainHydrationPayload {
   inkBalance: number;
   currentDay: number;
   lastClaimDay: number;
+  firstClaimDay: number;
+  totalCheckins: number;
   calendarProgress: number;
   claimedCalendarDays: number[];
   currentStreak: number;
@@ -847,6 +849,8 @@ export async function fetchOnchainPlayerData(
       current_streak: bigint | number;
       holder_mult_bps: bigint | number;
       calendar_boost_pct: bigint | number;
+      first_claim_day?: bigint | number;
+      total_checkins?: bigint | number;
       calendar_claimed_mask: bigint | number;
       shiny: boolean;
       aligned: boolean;
@@ -963,11 +967,16 @@ export async function fetchOnchainPlayerData(
     // Contract predates Chunk 2 commit-reveal endpoints; keep null until redeployed.
   }
 
+  const firstClaimDay = Number(snap.state.first_claim_day ?? 0);
+  const totalCheckins = Number(snap.state.total_checkins ?? 0);
+
   return {
     inkBalance: Number(snap.state.ink_balance ?? 0),
     currentDay,
     lastClaimDay,
-    calendarProgress: Math.min(40, currentDay),
+    firstClaimDay,
+    totalCheckins,
+    calendarProgress: Math.min(40, totalCheckins),
     claimedCalendarDays: unpackClaimedCalendarDays(BigInt(snap.state.calendar_claimed_mask ?? 0)),
     currentStreak: Number(snap.state.current_streak ?? 0),
     isDailyFaucetClaimed: lastClaimDay >= currentDay && currentDay > 0,

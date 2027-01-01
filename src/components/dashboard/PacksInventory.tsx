@@ -36,27 +36,28 @@ const PACK_META: Record<
   }
 > = {
   explorer: {
-    biasTag: 'Shape Bias (50%)',
+    biasTag: 'Shape Bias (80%)',
     segments: [
-      { tier: 5, pct: 80, barClass: 'bg-neutral-500' },
-      { tier: 4, pct: 20, barClass: 'bg-emerald-500' },
+      { tier: 5, pct: 65, barClass: 'bg-neutral-500' },
+      { tier: 4, pct: 35, barClass: 'bg-emerald-500' },
     ],
   },
   adventurer: {
-    biasTag: 'Even Parity',
+    biasTag: 'Project Bias (15%) · 10% WC',
     segments: [
-      { tier: 5, pct: 65, barClass: 'bg-neutral-500' },
-      { tier: 4, pct: 30, barClass: 'bg-emerald-500' },
-      { tier: 3, pct: 5, barClass: 'bg-blue-500' },
+      { tier: 5, pct: 49, barClass: 'bg-neutral-500' },
+      { tier: 4, pct: 35, barClass: 'bg-emerald-500' },
+      { tier: 3, pct: 14, barClass: 'bg-blue-500' },
+      { tier: 2, pct: 2, barClass: 'bg-purple-500' },
     ],
   },
   degen: {
-    biasTag: 'Project Bias (50%)',
+    biasTag: 'Project Bias (45%)',
     segments: [
-      { tier: 5, pct: 45, barClass: 'bg-neutral-500' },
-      { tier: 4, pct: 45, barClass: 'bg-emerald-500' },
-      { tier: 3, pct: 9, barClass: 'bg-blue-500' },
-      { tier: 2, pct: 1, barClass: 'bg-purple-500' },
+      { tier: 5, pct: 35, barClass: 'bg-neutral-500' },
+      { tier: 4, pct: 38, barClass: 'bg-emerald-500' },
+      { tier: 3, pct: 22, barClass: 'bg-blue-500' },
+      { tier: 2, pct: 5, barClass: 'bg-purple-500' },
     ],
   },
 };

@@ -51,7 +51,7 @@ export function normalizeStarknetAddress(addr: string): string {
 export function previewCombinedMultBps(currentBps: number, incomingBps: number): number {
   const base = Math.max(10000, currentBps || 10000);
   const bonus = Math.max(0, incomingBps - 10000);
-  return Math.min(25000, base + bonus);
+  return Math.min(20000, base + bonus);
 }
 
 export function formatMultiplierBps(bps: number): string {
@@ -62,16 +62,16 @@ export function formatMultiplierBps(bps: number): string {
 const QA_STARKNET_SPECS = [
   {
     index: 0,
-    label: 'SN Whale (2.5x)',
+    label: 'SN Whale (2.0x)',
     seed: '0x0523456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-    multBps: 25000,
-    starterInk: 600,
+    multBps: 20000,
+    starterInk: 750,
   },
   {
     index: 1,
-    label: 'SN Veteran (2.0x)',
+    label: 'SN Veteran (1.8x)',
     seed: '0x0623456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-    multBps: 20000,
+    multBps: 18000,
     starterInk: 400,
   },
   {
@@ -86,7 +86,7 @@ const QA_STARKNET_SPECS = [
     label: 'SN Initiate (1.2x)',
     seed: '0x0823456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     multBps: 12000,
-    starterInk: 150,
+    starterInk: 200,
   },
 ] as const;
 

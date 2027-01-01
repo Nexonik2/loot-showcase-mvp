@@ -107,7 +107,7 @@ export const LOOT_PROJECTS = [
   'loot survivor',
   'loot characters',
   'explorers',
-  'm3taloot',
+  'hyperloot',
   'ability score',
   'loot alliance',
   'lootwatcher',
@@ -118,6 +118,36 @@ export const getForgeCost = (sourceTier: number) => {
   return FORGE_SETTINGS.BASE_COST * FORGE_SETTINGS.COST_MULTIPLIER * (5 - sourceTier);
 };
 
+export const BASE_FAUCET_INK = 300;
+export const HOLDER_MULT_CAP_BPS = 20000;
+export const LATE_CATCHUP_STEP_BPS = 500;
+export const LATE_CATCHUP_CAP_BPS = 10000;
+export const LATE_CATCHUP_WARMUP_CHECKINS = 2;
+export const LATE_CATCHUP_DURATION_CHECKINS = 10;
+export const LATE_CATCHUP_TOTAL_CAP_BPS = 20000;
+
+/**
+ * Mirrors Cairo `types.cairo::compute_effective_faucet_holder_bps` (`CATCHUP_WARMUP_BOUNDED`).
+ */
+export function computeEffectiveFaucetHolderBps(
+  holderBps: number,
+  firstClaimDay: number,
+  checkinsAfter: number
+): number {
+  const base = Math.max(10000, holderBps || 10000);
+  if (
+    firstClaimDay <= 1 ||
+    checkinsAfter < LATE_CATCHUP_WARMUP_CHECKINS ||
+    checkinsAfter >= LATE_CATCHUP_WARMUP_CHECKINS + LATE_CATCHUP_DURATION_CHECKINS
+  ) {
+    return base;
+  }
+  const steps = firstClaimDay - 1;
+  const bonus = Math.min(LATE_CATCHUP_CAP_BPS, steps * LATE_CATCHUP_STEP_BPS);
+  const ceiling = Math.max(base, LATE_CATCHUP_TOTAL_CAP_BPS);
+  return Math.min(ceiling, base + bonus);
+}
+
 export const PACK_CONFIGS: Record<PackType, {
   id: PackType;
   name: string;
@@ -125,29 +155,38 @@ export const PACK_CONFIGS: Record<PackType, {
   description: string;
   odds: Record<number, number>;
   affiliationType?: 'shape' | 'project';
+  biasPct: number;
+  wildcardPct: number;
 }> = {
   explorer: {
     id: 'explorer',
     name: 'Explorer Pack',
-    cost: 150,
+    cost: 200,
     description: 'Baseline pack weighted toward targeted forge crafting.',
-    odds: { 5: 80, 4: 20, 3: 0, 2: 0, 1: 0 },
+    odds: { 5: 65, 4: 35, 3: 0, 2: 0, 1: 0 },
     affiliationType: 'shape',
+    biasPct: 80,
+    wildcardPct: 5,
   },
   adventurer: {
     id: 'adventurer',
     name: 'Adventurer Pack',
     cost: 400,
-    description: 'Mid-tier parity pack with broad project distribution.',
-    odds: { 5: 65, 4: 30, 3: 5, 2: 0, 1: 0 },
+    description: 'Mid-tier pack with boosted wildcards and soft project bias.',
+    odds: { 5: 49, 4: 35, 3: 14, 2: 2, 1: 0 },
+    affiliationType: 'project',
+    biasPct: 15,
+    wildcardPct: 10,
   },
   degen: {
     id: 'degen',
     name: 'Degen Pack',
-    cost: 850,
+    cost: 800,
     description: 'High-cost pack with project alignment and epic roll chances.',
-    odds: { 5: 45, 4: 45, 3: 9, 2: 1, 1: 0 },
+    odds: { 5: 35, 4: 38, 3: 22, 2: 5, 1: 0 },
     affiliationType: 'project',
+    biasPct: 45,
+    wildcardPct: 5,
   },
 };
 
@@ -163,12 +202,12 @@ export const rollTierFromOdds = (odds: Record<number, number>): number => {
   return 5;
 };
 
-const rollProject = (preferredProject?: string): string => {
+const rollProject = (preferredProject?: string, biasProb = 0.45): string => {
   if (
     preferredProject &&
     (LOOT_PROJECTS as readonly string[]).includes(preferredProject)
   ) {
-    if (Math.random() < 0.5) {
+    if (Math.random() < biasProb) {
       return preferredProject;
     }
     const others = LOOT_PROJECTS.filter((p) => p !== preferredProject);
@@ -178,9 +217,9 @@ const rollProject = (preferredProject?: string): string => {
   return LOOT_PROJECTS[Math.floor(Math.random() * LOOT_PROJECTS.length)];
 };
 
-export const rollShape = (targetShape?: BadgeShape): BadgeShape => {
+export const rollShape = (targetShape?: BadgeShape, biasProb = 0.8): BadgeShape => {
   if (targetShape && STANDARD_SHAPES.includes(targetShape)) {
-    if (Math.random() < 0.5) return targetShape;
+    if (Math.random() < biasProb) return targetShape;
     const otherShapes = STANDARD_SHAPES.filter((s) => s !== targetShape);
     return otherShapes[Math.floor(Math.random() * otherShapes.length)];
   }
@@ -196,6 +235,8 @@ export interface ShowcaseState {
   inkBalance: number;
   currentDay: number;
   lastClaimDay: number;
+  firstClaimDay: number;
+  totalCheckins: number;
   calendarProgress: number;
   claimedCalendarDays: number[];
   currentStreak: number;
@@ -254,6 +295,8 @@ export interface ShowcaseState {
         | 'inkBalance'
         | 'currentDay'
         | 'lastClaimDay'
+        | 'firstClaimDay'
+        | 'totalCheckins'
         | 'calendarProgress'
         | 'claimedCalendarDays'
         | 'currentStreak'
@@ -304,7 +347,9 @@ export const useShowcaseStore = create<ShowcaseState>()(
       inkBalance: 0,
       currentDay: 1,
       lastClaimDay: 0,
-      calendarProgress: 1,
+      firstClaimDay: 0,
+      totalCheckins: 0,
+      calendarProgress: 0,
       claimedCalendarDays: [],
       currentStreak: 0,
       isDailyFaucetClaimed: false,
@@ -480,17 +525,22 @@ export const useShowcaseStore = create<ShowcaseState>()(
         const state = get();
         if (state.isDailyFaucetClaimed) return 0;
 
+        const nextFirstClaimDay = state.firstClaimDay > 0 ? state.firstClaimDay : state.currentDay;
+        const nextCheckins = state.totalCheckins + 1;
         const nextStreak = computeNextSeasonWeekStreak(
           state.currentStreak,
           state.lastClaimDay,
           state.currentDay
         );
         const streakBonusPercent = Math.min(60, nextStreak * 10);
-        const basePayout = 150;
-        const holderFactor = (state.holderMultBps || 10000) / 10000;
-
-        const totalMultiplier = holderFactor + (streakBonusPercent / 100) + state.claimMultiplierBonus;
-        const faucetBaseClaim = Math.floor(basePayout * totalMultiplier);
+        const effHolderBps = computeEffectiveFaucetHolderBps(
+          state.holderMultBps || 10000,
+          nextFirstClaimDay,
+          nextCheckins
+        );
+        const calendarBoostPct = Math.round((state.claimMultiplierBonus || 0) * 100);
+        const totalMultBps = effHolderBps + streakBonusPercent * 100 + calendarBoostPct * 100;
+        const faucetBaseClaim = Math.floor((BASE_FAUCET_INK * totalMultBps) / 10000);
 
         const { claimableYield: inscriptionYield } = calculateShowcaseTotalYield(state.slots);
         const totalClaimed = faucetBaseClaim + inscriptionYield;
@@ -502,6 +552,9 @@ export const useShowcaseStore = create<ShowcaseState>()(
         set({
           inkBalance: state.inkBalance + totalClaimed + stepBonus,
           lastClaimDay: state.currentDay,
+          firstClaimDay: nextFirstClaimDay,
+          totalCheckins: nextCheckins,
+          calendarProgress: Math.min(40, nextCheckins),
           currentStreak: nextStreak,
           isDailyFaucetClaimed: true,
           tutorialProgress: {
@@ -516,7 +569,7 @@ export const useShowcaseStore = create<ShowcaseState>()(
 
       claimCalendarDay: (day: number) => {
         const state = get();
-        if (day > state.currentDay || state.claimedCalendarDays.includes(day)) {
+        if (day < 1 || day > 40 || day > state.totalCheckins || state.claimedCalendarDays.includes(day)) {
           return false;
         }
 
@@ -541,19 +594,19 @@ export const useShowcaseStore = create<ShowcaseState>()(
           mintedWildcard = badge;
         };
 
-        if ([3, 9, 15, 21, 27].includes(day)) {
+        if ([2, 5, 9, 14, 22].includes(day)) {
           newMultiplierBonus += 0.05;
-        } else if (day === 6 || day === 24) {
+        } else if (day === 3 || day === 11) {
           updatedPacks.adventurer = (updatedPacks.adventurer || 0) + 1;
-        } else if (day === 12) {
+        } else if (day === 6) {
           mintCalendarWildcard(4);
-        } else if (day === 18 || day === 39) {
+        } else if (day === 8 || day === 28) {
           updatedPacks.explorer = (updatedPacks.explorer || 0) + 2;
-        } else if (day === 30) {
+        } else if (day === 12) {
           mintCalendarWildcard(3);
-        } else if (day === 33) {
+        } else if (day === 15) {
           updatedPacks.degen = (updatedPacks.degen || 0) + 1;
-        } else if (day === 36) {
+        } else if (day === 18) {
           mintCalendarWildcard(2);
         } else if (day === 40) {
           updatedTraits.shiny = true;
@@ -627,20 +680,29 @@ export const useShowcaseStore = create<ShowcaseState>()(
 
           const updatedBadges = { ...state.badges };
           const newPulls: Badge[] = [];
-          const odds = state.gachaOdds[packType] || PACK_CONFIGS[packType].odds;
+          const packCfg = PACK_CONFIGS[packType];
+          const odds = state.gachaOdds[packType] || packCfg.odds;
+          const wcProb = packCfg.wildcardPct / 100;
+          const biasProb = packCfg.biasPct / 100;
 
           for (let p = 0; p < count; p++) {
             for (let s = 0; s < 5; s++) {
               const tier = rollTierFromOdds(odds);
-              const isWildcard = Math.random() < 0.05;
+              const isWildcard = Math.random() < wcProb;
 
               const projectId = isWildcard
                 ? 'wildcard'
-                : rollProject(affiliation?.projectId);
+                : rollProject(
+                    packCfg.affiliationType === 'project' ? affiliation?.projectId : undefined,
+                    biasProb
+                  );
 
               const shape = isWildcard
                 ? 'wildcard'
-                : rollShape(affiliation?.shape);
+                : rollShape(
+                    packCfg.affiliationType === 'shape' ? affiliation?.shape : undefined,
+                    biasProb
+                  );
 
               const newBadge: Badge = {
                 id: `badge-${Date.now()}-${p}-${s}-${Math.random().toString(36).slice(2, 9)}`,
@@ -869,7 +931,6 @@ export const useShowcaseStore = create<ShowcaseState>()(
         const nextDay = get().currentDay + 1;
         set({
           currentDay: nextDay,
-          calendarProgress: Math.min(40, nextDay),
           isDailyFaucetClaimed: false,
         });
 
@@ -1034,6 +1095,8 @@ export const useShowcaseStore = create<ShowcaseState>()(
         inkBalance: state.inkBalance,
         currentDay: state.currentDay,
         lastClaimDay: state.lastClaimDay,
+        firstClaimDay: state.firstClaimDay,
+        totalCheckins: state.totalCheckins,
         calendarProgress: state.calendarProgress,
         claimedCalendarDays: state.claimedCalendarDays,
         currentStreak: state.currentStreak,

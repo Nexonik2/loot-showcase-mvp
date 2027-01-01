@@ -21,7 +21,13 @@ pub const SECONDS_PER_DAY: u64 = 86400;
 pub const SEASON_DURATION_SECS: u64 = 50 * 86400;
 pub const POST_SEASON_DURATION_SECS: u64 = 7 * 86400;
 pub const DEFAULT_HOLDER_MULT_BPS: u16 = 10000;
-pub const BASE_FAUCET_INK: u64 = 150;
+pub const HOLDER_MULT_CAP_BPS: u16 = 20000;
+pub const BASE_FAUCET_INK: u64 = 300;
+pub const LATE_CATCHUP_STEP_BPS: u16 = 500;
+pub const LATE_CATCHUP_CAP_BPS: u16 = 10000;
+pub const LATE_CATCHUP_WARMUP_CHECKINS: u8 = 2;
+pub const LATE_CATCHUP_DURATION_CHECKINS: u8 = 10;
+pub const LATE_CATCHUP_TOTAL_CAP_BPS: u16 = 20000;
 pub const MAX_STARTER_INK: u64 = 10000;
 pub const MAX_STARTER_PACKS: u32 = 20;
 
@@ -40,6 +46,8 @@ pub struct PlayerState {
     pub current_streak: u8,
     pub holder_mult_bps: u16,
     pub calendar_boost_pct: u8,
+    pub first_claim_day: u8,
+    pub total_checkins: u8,
     pub calendar_claimed_mask: u64,
     pub shiny: bool,
     pub aligned: bool,
@@ -116,6 +124,8 @@ pub fn default_player_state() -> PlayerState {
         current_streak: 0,
         holder_mult_bps: DEFAULT_HOLDER_MULT_BPS,
         calendar_boost_pct: 0,
+        first_claim_day: 0,
+        total_checkins: 0,
         calendar_claimed_mask: 0,
         shiny: false,
         aligned: false,
@@ -163,7 +173,7 @@ pub fn effective_holder_bps(state: PlayerState) -> u16 {
     }
 }
 
-/// Combines EVM + Starknet holder multipliers commutatively, capped at 2.50x (25000 bps).
+/// Combines EVM + Starknet holder multipliers commutatively, capped at 2.00x (20000 bps).
 pub fn combine_holder_mult_bps(current_bps: u16, incoming_bps: u16) -> u16 {
     let base: u32 = if current_bps < DEFAULT_HOLDER_MULT_BPS {
         DEFAULT_HOLDER_MULT_BPS.into()
@@ -176,20 +186,55 @@ pub fn combine_holder_mult_bps(current_bps: u16, incoming_bps: u16) -> u16 {
         0
     };
     let sum = base + bonus;
-    if sum > 25000 {
-        25000
+    if sum > HOLDER_MULT_CAP_BPS.into() {
+        HOLDER_MULT_CAP_BPS
     } else {
         sum.try_into().unwrap()
     }
 }
 
+/// Computes effective faucet holder multiplier including warmup-bounded late-joiner catch-up.
+/// Mirrors `monte-carlo/sim/engine.py::compute_effective_holder_mult_bps` (`CATCHUP_WARMUP_BOUNDED`).
+pub fn compute_effective_faucet_holder_bps(
+    holder_bps: u16, first_claim_day: u8, checkins_after: u8,
+) -> u16 {
+    let base: u32 = if holder_bps < DEFAULT_HOLDER_MULT_BPS {
+        DEFAULT_HOLDER_MULT_BPS.into()
+    } else {
+        holder_bps.into()
+    };
+    if first_claim_day <= 1
+        || checkins_after < LATE_CATCHUP_WARMUP_CHECKINS
+        || checkins_after >= LATE_CATCHUP_WARMUP_CHECKINS + LATE_CATCHUP_DURATION_CHECKINS {
+        return base.try_into().unwrap();
+    }
+    let steps: u32 = (first_claim_day - 1).into();
+    let raw_bonus: u32 = steps * LATE_CATCHUP_STEP_BPS.into();
+    let bonus: u32 = if raw_bonus > LATE_CATCHUP_CAP_BPS.into() {
+        LATE_CATCHUP_CAP_BPS.into()
+    } else {
+        raw_bonus
+    };
+    let combined: u32 = base + bonus;
+    let ceiling: u32 = if base > LATE_CATCHUP_TOTAL_CAP_BPS.into() {
+        base
+    } else {
+        LATE_CATCHUP_TOTAL_CAP_BPS.into()
+    };
+    if combined > ceiling {
+        ceiling.try_into().unwrap()
+    } else {
+        combined.try_into().unwrap()
+    }
+}
+
 pub fn get_pack_cost(pack_type: u8) -> u64 {
     if pack_type == PACK_EXPLORER {
-        150
+        200
     } else if pack_type == PACK_ADVENTURER {
         400
     } else if pack_type == PACK_DEGEN {
-        850
+        800
     } else {
         panic_with_felt252('Invalid pack type')
     }
@@ -290,6 +335,12 @@ pub impl PlayerStateStorePacking of StorePacking<PlayerState, felt252> {
         shift *= TWO_POW_16_U128;
 
         low += value.calendar_boost_pct.into() * shift;
+        shift *= TWO_POW_8_U128;
+
+        low += value.first_claim_day.into() * shift;
+        shift *= TWO_POW_8_U128;
+
+        low += value.total_checkins.into() * shift;
 
         let mut high: u128 = value.calendar_claimed_mask.into() & 0xffffffffff;
         let mut hshift: u128 = TWO_POW_40_U128;
@@ -325,7 +376,9 @@ pub impl PlayerStateStorePacking of StorePacking<PlayerState, felt252> {
         let (lo2, last_claim_r) = DivRem::div_rem(lo1, d8);
         let (lo3, streak_r) = DivRem::div_rem(lo2, d8);
         let (lo4, mult_r) = DivRem::div_rem(lo3, d16);
-        let (_, boost_r) = DivRem::div_rem(lo4, d8);
+        let (lo5, boost_r) = DivRem::div_rem(lo4, d8);
+        let (lo6, first_claim_r) = DivRem::div_rem(lo5, d8);
+        let (_, total_checkins_r) = DivRem::div_rem(lo6, d8);
 
         let (hi1, mask_r) = DivRem::div_rem(u.high, d40);
         let (hi2, shiny_r) = DivRem::div_rem(hi1, d2);
@@ -339,6 +392,8 @@ pub impl PlayerStateStorePacking of StorePacking<PlayerState, felt252> {
             current_streak: streak_r.try_into().unwrap(),
             holder_mult_bps: mult_r.try_into().unwrap(),
             calendar_boost_pct: boost_r.try_into().unwrap(),
+            first_claim_day: first_claim_r.try_into().unwrap(),
+            total_checkins: total_checkins_r.try_into().unwrap(),
             calendar_claimed_mask: mask_r.try_into().unwrap(),
             shiny: shiny_r == 1,
             aligned: aligned_r == 1,

@@ -362,27 +362,26 @@ export const PROJECT_ICON_VECTORS: Record<string, CrestPathLayer[] | null> = {
       stroke: 'none',
     },
   ],
-  m3taloot: [
+  hyperloot: [
     {
-      d: 'M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z',
+      d: 'M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z',
       fill: 'currentColor',
-      fillOpacity: 0.18,
+      fillOpacity: 0.2,
+      fillRule: 'evenodd',
       stroke: 'currentColor',
-      strokeWidth: 2.25,
+      strokeWidth: 2.2,
     },
     {
-      d: 'M 43 32 L 50 43 L 57 32 M 50 43 V 65',
+      d: 'M 50 33.5 V 47.5 M 38.5 38.5 L 40.5 47 M 61.5 38.5 L 59.5 47 M 33 50.5 Q 50 48 67 50.5',
       fill: 'none',
       stroke: 'currentColor',
-      strokeWidth: 1.9,
-      strokeOpacity: 0.9,
-    },
-    {
-      d: 'M 40 46 L 44 38 M 60 46 L 56 38',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 1.8,
+      strokeWidth: 1.5,
       strokeOpacity: 0.8,
+    },
+    {
+      d: 'M 22 36.5 L 25.5 33.5 L 27.5 38 L 24 41 Z M 78 36.5 L 74.5 33.5 L 72.5 38 L 76 41 Z',
+      fill: 'currentColor',
+      stroke: 'none',
     },
   ],
   'ability score': [
@@ -493,7 +492,7 @@ const CANONICAL_LABEL_LAYOUTS: Record<string, BadgeLabelLayout> = {
   'loot survivor': { lines: ['LOOT', 'SURVIVOR'], fontSize: 10.2 },
   'loot characters': { lines: ['LOOT', 'CHARACTERS'], fontSize: 9 },
   explorers: { lines: ['EXPLORERS'], fontSize: 10 },
-  m3taloot: { lines: ['M3TALOOT'], fontSize: 10.8 },
+  hyperloot: { lines: ['HYPERLOOT'], fontSize: 10.2 },
   'ability score': { lines: ['ABILITY', 'SCORE'], fontSize: 10.8 },
   'loot alliance': { lines: ['LOOT', 'ALLIANCE'], fontSize: 10.2 },
   lootwatcher: { lines: ['LOOT', 'WATCHER'], fontSize: 10.5 },
@@ -647,7 +646,7 @@ export function getTierSvgPalette(tier: number): TierSvgPalette {
 }
 
 const PROJECT_DISPLAY_NAMES: Record<string, string> = {
-  m3taloot: 'M3taLoot',
+  hyperloot: 'HyperLoot',
   lootwatcher: 'LootWatcher',
   wildcard: 'Wildcard',
 };

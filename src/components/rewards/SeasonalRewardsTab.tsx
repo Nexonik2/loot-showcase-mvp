@@ -9,18 +9,19 @@ import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
 
 interface SeasonalRewardsTabProps {
   currentEpochDay: number;
+  unlockedCheckins: number;
   claimedCalendarDays: number[];
   onClaimDay: (day: number, event: React.MouseEvent) => void;
   onClaimAll?: (unclaimedDays: number[], event: React.MouseEvent) => void;
 }
 
 export default function SeasonalRewardsTab({
-  currentEpochDay,
+  unlockedCheckins,
   claimedCalendarDays,
   onClaimDay,
 }: SeasonalRewardsTabProps) {
   const currentClaimedSet = new Set(claimedCalendarDays);
-  const currentProgressDay = Math.min(40, currentEpochDay);
+  const currentProgressDay = Math.min(40, unlockedCheckins);
 
   const activeDayNodeRef = useRef<HTMLDivElement | null>(null);
 
@@ -42,7 +43,7 @@ export default function SeasonalRewardsTab({
     }
   };
 
-  const boostMilestones = [3, 9, 15, 21, 27];
+  const boostMilestones = [2, 5, 9, 14, 22];
   const boostStepsClaimed = boostMilestones.filter((d) => currentClaimedSet.has(d)).length;
   const cumulativeBoost = boostStepsClaimed * 5;
 
@@ -56,10 +57,10 @@ export default function SeasonalRewardsTab({
           </div>
           <div className="min-w-0">
             <span className={`${TYPOGRAPHY_THEMES.microLabel} text-[10px] block leading-tight truncate`}>
-              Claimed
+              Check-ins
             </span>
             <span className={`text-xs text-ivory ${TYPOGRAPHY_THEMES.numericValue}`}>
-              {claimedCalendarDays.length} / 40
+              {currentProgressDay} / 40
             </span>
           </div>
         </div>
@@ -93,21 +94,29 @@ export default function SeasonalRewardsTab({
         </div>
       </div>
 
+      {currentProgressDay === 0 && (
+        <div className={`px-3 py-2 text-[11px] text-amber-300/90 border-amber-700/40 bg-amber-950/25 ${SURFACE_THEMES.well}`}>
+          Claim your Daily Faucet to unlock Day 1. Calendar days unlock sequentially per check-in.
+        </div>
+      )}
+
       {/* 2. Track Navigation Bar (Jump to Day stays permanently accessible) */}
       <div className="flex items-center justify-between gap-2 px-1">
         <span className={`${TYPOGRAPHY_THEMES.sectionTitle} text-xs sm:text-sm`}>
           40-Day Milestones
         </span>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleJumpToToday}
-          className={`h-7 px-2.5 text-[11px] font-medium rounded-lg flex items-center gap-1 cursor-pointer shrink-0 ${CONTROL_THEMES.ctaSecondary}`}
-        >
-          <Target size={11} className="text-emerald-400" />
-          <span>Jump to Day {currentProgressDay}</span>
-        </Button>
+        {currentProgressDay > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleJumpToToday}
+            className={`h-7 px-2.5 text-[11px] font-medium rounded-lg flex items-center gap-1 cursor-pointer shrink-0 ${CONTROL_THEMES.ctaSecondary}`}
+          >
+            <Target size={11} className="text-emerald-400" />
+            <span>Jump to Day {currentProgressDay}</span>
+          </Button>
+        )}
       </div>
 
       {/* 3. Vertical Linear Battle Pass List */}

@@ -90,7 +90,7 @@ export function biasToUint8(
     const idx = STANDARD_SHAPES.indexOf(affiliation.shape);
     return idx >= 0 && idx < 4 ? idx : NONE_BIAS;
   }
-  if (packType === 'degen' && affiliation.projectId) {
+  if ((packType === 'degen' || packType === 'adventurer') && affiliation.projectId) {
     const idx = (LOOT_PROJECTS as readonly string[]).indexOf(affiliation.projectId.toLowerCase());
     return idx >= 0 && idx < 16 ? idx : NONE_BIAS;
   }

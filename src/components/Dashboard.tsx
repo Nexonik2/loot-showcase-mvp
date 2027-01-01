@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   useShowcaseStore,
+  PACK_CONFIGS,
   getActiveTutorialStep,
   type PackType,
   type Badge,
@@ -50,6 +51,7 @@ export default function Dashboard() {
   const stagedBadgeId = useShowcaseStore((state) => state.stagedBadgeId);
   const setStagedBadgeId = useShowcaseStore((state) => state.setStagedBadgeId);
   const cancelInscription = useShowcaseStore((state) => state.cancelInscription);
+  const totalCheckins = useShowcaseStore((state) => state.totalCheckins);
   const isDailyFaucetClaimed = useShowcaseStore((state) => state.isDailyFaucetClaimed);
   const claimedCalendarDays = useShowcaseStore((state) => state.claimedCalendarDays);
   const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
@@ -167,7 +169,7 @@ export default function Dashboard() {
       case 'forgedBadge': {
         const targetTab: MobileTab = hasForgeCandidate
           ? 'forge'
-          : inkBalance >= 150
+          : inkBalance >= PACK_CONFIGS.explorer.cost
             ? 'packs'
             : 'forge';
         return mobileTab !== targetTab ? targetTab : null;
@@ -189,14 +191,14 @@ export default function Dashboard() {
         : dailyQuests.filter((q) => q.isCompleted && !q.isClaimed).length +
           weeklyQuests.filter((q) => q.isCompleted && !q.isClaimed).length;
     const unclaimedFaucet = isDailyFaucetClaimed ? 0 : 1;
-    const currentProgressDay = Math.min(40, currentDay);
+    const currentProgressDay = Math.min(40, totalCheckins);
     const claimedSet = new Set(claimedCalendarDays);
     const unclaimedCalendar = SEASONAL_CALENDAR_CONFIG.filter(
       (c) => c.day <= currentProgressDay && !claimedSet.has(c.day)
     ).length;
 
     return unclaimedQuests + unclaimedFaucet + unclaimedCalendar;
-  }, [chainMode, starknetAddress, dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, currentDay]);
+  }, [chainMode, starknetAddress, dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, totalCheckins]);
 
   // Clear pending Showcase, Forge & Trade selections whenever switching workbenches
   const clearAllSelections = () => {
@@ -596,7 +598,7 @@ export default function Dashboard() {
                     : CONTROL_THEMES.tabInactive
                 } ${
                   ((activeTutorialStep === 'boughtPack' ||
-                    (activeTutorialStep === 'forgedBadge' && !hasForgeCandidate && inkBalance >= 150)) &&
+                    (activeTutorialStep === 'forgedBadge' && !hasForgeCandidate && inkBalance >= PACK_CONFIGS.explorer.cost)) &&
                     inventoryView !== 'packs')
                     ? CONTROL_THEMES.tutorialHighlight
                     : ''

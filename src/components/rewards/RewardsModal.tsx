@@ -8,7 +8,13 @@ import { Button } from '@/components/ui/button';
 import DailyRewardsTab from './DailyRewardsTab';
 import SeasonalRewardsTab from './SeasonalRewardsTab';
 import ClaimSparkCanvas, { type SparkBurstPayload } from './ClaimSparkCanvas';
-import { useShowcaseStore, type PackType } from '@/store/useShowcaseStore';
+import {
+  useShowcaseStore,
+  BASE_FAUCET_INK,
+  computeEffectiveFaucetHolderBps,
+  computeNextSeasonWeekStreak,
+  type PackType,
+} from '@/store/useShowcaseStore';
 import { useQuestStore } from '@/store/useQuestStore';
 import { useChainStore } from '@/store/useChainStore';
 import { SEASONAL_CALENDAR_CONFIG } from '@/lib/calendarData';
@@ -33,6 +39,9 @@ export default function RewardsModal({
 
   const inkBalance = useShowcaseStore((state) => state.inkBalance);
   const currentDay = useShowcaseStore((state) => state.currentDay);
+  const lastClaimDay = useShowcaseStore((state) => state.lastClaimDay);
+  const firstClaimDay = useShowcaseStore((state) => state.firstClaimDay);
+  const totalCheckins = useShowcaseStore((state) => state.totalCheckins);
   const currentStreak = useShowcaseStore((state) => state.currentStreak);
   const isDailyFaucetClaimed = useShowcaseStore((state) => state.isDailyFaucetClaimed);
   const claimedCalendarDays = useShowcaseStore((state) => state.claimedCalendarDays);
@@ -60,15 +69,23 @@ export default function RewardsModal({
     syncQuests(currentDay);
   }, [currentDay, syncQuests]);
 
-  // Calculate Daily Faucet payout for the Claim All summary
+  // Calculate Daily Faucet payout for the Claim All summary (matches Cairo exactly)
   const totalDailyPayout = useMemo(() => {
-    const streakBonusPercent = Math.min(60, currentStreak * 10);
-    const holderFactor = (holderMultBps || 10000) / 10000;
-    const baseMultiplier = holderFactor + streakBonusPercent / 100 + claimMultiplierBonus;
-    const faucetBaseClaim = Math.floor(150 * baseMultiplier);
+    const previewStreak = isDailyFaucetClaimed
+      ? currentStreak
+      : computeNextSeasonWeekStreak(currentStreak, lastClaimDay, currentDay);
+    const streakBonusPercent = Math.min(60, previewStreak * 10);
+    const effHolderBps = computeEffectiveFaucetHolderBps(
+      holderMultBps || 10000,
+      firstClaimDay > 0 ? firstClaimDay : currentDay,
+      isDailyFaucetClaimed ? totalCheckins : totalCheckins + 1
+    );
+    const calendarBoostPct = Math.round((claimMultiplierBonus || 0) * 100);
+    const totalMultBps = effHolderBps + streakBonusPercent * 100 + calendarBoostPct * 100;
+    const faucetBaseClaim = Math.floor((BASE_FAUCET_INK * totalMultBps) / 10000);
     const { claimableYield } = calculateShowcaseTotalYield(slots);
     return faucetBaseClaim + claimableYield;
-  }, [currentStreak, claimMultiplierBonus, holderMultBps, slots]);
+  }, [currentDay, lastClaimDay, firstClaimDay, totalCheckins, isDailyFaucetClaimed, currentStreak, claimMultiplierBonus, holderMultBps, slots]);
 
   // 1. Unclaimed count & total claimable Ink for Active Bounties tab
   const { unclaimedBountiesCount, claimableBountiesInk } = useMemo(() => {
@@ -94,14 +111,14 @@ export default function RewardsModal({
     };
   }, [chainMode, dailyQuests, weeklyQuests, isDailyFaucetClaimed, totalDailyPayout]);
 
-  // 2. Unclaimed calendar days array & count
+  // 2. Unclaimed calendar days array & count (sequential M-01 gate: day <= totalCheckins)
   const unclaimedCalendarDays = useMemo(() => {
-    const currentProgressDay = Math.min(40, currentDay);
+    const unlockedCheckins = Math.min(40, totalCheckins);
     const claimedSet = new Set(claimedCalendarDays);
     return SEASONAL_CALENDAR_CONFIG.filter(
-      (c) => c.day <= currentProgressDay && !claimedSet.has(c.day)
+      (c) => c.day <= unlockedCheckins && !claimedSet.has(c.day)
     ).map((c) => c.day);
-  }, [currentDay, claimedCalendarDays]);
+  }, [totalCheckins, claimedCalendarDays]);
 
   const unclaimedCalendarCount = unclaimedCalendarDays.length;
 
@@ -275,7 +292,7 @@ export default function RewardsModal({
         <Calendar size={14} className="text-purple-400 shrink-0" />
         <span className="truncate">
           <span className="hidden sm:inline">Seasonal </span>Calendar
-          <span className="hidden sm:inline"> (Day {Math.min(40, currentDay)}/40)</span>
+          <span className="hidden sm:inline"> ({Math.min(40, totalCheckins)}/40)</span>
         </span>
         {unclaimedCalendarCount > 0 && (
           <span className={`${CONTROL_THEMES.alertPill} shrink-0 ml-0.5`}>
@@ -304,6 +321,7 @@ export default function RewardsModal({
     ) : (
       <SeasonalRewardsTab
         currentEpochDay={currentDay}
+        unlockedCheckins={Math.min(40, totalCheckins)}
         claimedCalendarDays={claimedCalendarDays}
         onClaimDay={handleClaimCalendarDay}
         onClaimAll={handleClaimAllCalendar}

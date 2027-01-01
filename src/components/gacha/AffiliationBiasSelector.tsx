@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   type PackType,
   type BadgeShape,
+  PACK_CONFIGS,
   STANDARD_SHAPES,
   LOOT_PROJECTS,
 } from '@/store/useShowcaseStore';
@@ -40,11 +41,12 @@ export default function AffiliationBiasSelector({
 
   if (activePackType === 'explorer') {
     const totalShapes = STANDARD_SHAPES.length;
+    const biasPct = PACK_CONFIGS[activePackType].biasPct;
     const evenPct = (100 / totalShapes).toFixed(0);
-    const otherPct = (50 / Math.max(1, totalShapes - 1)).toFixed(1);
+    const otherPct = ((100 - biasPct) / Math.max(1, totalShapes - 1)).toFixed(1);
 
     const oddsSummary = selectedShapeBias
-      ? `50% ${formatLabel(selectedShapeBias)} · ${otherPct}% Other`
+      ? `${biasPct}% ${formatLabel(selectedShapeBias)} · ${otherPct}% Other`
       : `Even ${evenPct}% Each`;
 
     return (
@@ -104,7 +106,7 @@ export default function AffiliationBiasSelector({
                   const isTarget = selectedShapeBias === shape;
                   const odds = selectedShapeBias
                     ? isTarget
-                      ? '50.0%'
+                      ? `${biasPct.toFixed(1)}%`
                       : `${otherPct}%`
                     : `${(100 / totalShapes).toFixed(1)}%`;
 
@@ -140,13 +142,14 @@ export default function AffiliationBiasSelector({
     );
   }
 
-  if (activePackType === 'degen') {
+  if (activePackType === 'degen' || activePackType === 'adventurer') {
     const totalProjects = LOOT_PROJECTS.length;
+    const biasPct = PACK_CONFIGS[activePackType].biasPct;
     const evenPct = (100 / totalProjects).toFixed(1);
-    const otherPct = (50 / Math.max(1, totalProjects - 1)).toFixed(1);
+    const otherPct = ((100 - biasPct) / Math.max(1, totalProjects - 1)).toFixed(1);
 
     const oddsSummary = selectedProjectBias
-      ? `50% ${formatLabel(selectedProjectBias)} · ${otherPct}% Other`
+      ? `${biasPct}% ${formatLabel(selectedProjectBias)} · ${otherPct}% Other`
       : `Even ${evenPct}% Each`;
 
     return (
@@ -206,7 +209,7 @@ export default function AffiliationBiasSelector({
                   const isTarget = selectedProjectBias === proj;
                   const odds = selectedProjectBias
                     ? isTarget
-                      ? '50.0%'
+                      ? `${biasPct.toFixed(1)}%`
                       : `${otherPct}%`
                     : `${evenPct}%`;
 

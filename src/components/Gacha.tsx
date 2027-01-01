@@ -60,7 +60,7 @@ export default function GachaShrine({
   const rawBias =
     activePackType === 'explorer'
       ? selectedShapeBias
-      : activePackType === 'degen'
+      : activePackType === 'degen' || activePackType === 'adventurer'
         ? selectedProjectBias
         : undefined;
   const activeBiasLabel = rawBias
@@ -148,7 +148,10 @@ export default function GachaShrine({
           quickBuy={quickBuyOnOpen}
           affiliation={{
             shape: activePackType === 'explorer' ? selectedShapeBias : undefined,
-            projectId: activePackType === 'degen' ? selectedProjectBias : undefined,
+            projectId:
+              activePackType === 'degen' || activePackType === 'adventurer'
+                ? selectedProjectBias
+                : undefined,
           }}
           openingMode={openingMode}
           delayCurve={delayCurve}

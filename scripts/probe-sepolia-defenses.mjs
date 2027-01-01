@@ -568,18 +568,21 @@ async function main() {
   record('crypto', 'EVM r = N', await sim([alignEvm(SECP_N, good.s, good.y)]), { revert: 'Signature out of range' });
   record('crypto', 'EVM zero EthAddress', await sim([alignEvm(good.r, good.s, good.y, 10000n, 0n)]), { revert: 'Invalid signature' });
   record('crypto', 'EVM sig bound to another player', await simulate(other, [alignEvm(good.r, good.s, good.y)]), { revert: 'Invalid signature' });
-  record('crypto', 'EVM mult_bps = 25001', await sim([alignEvm(good.r, good.s, good.y, 25001n)]), { revert: 'Invalid holder multiplier' });
+  record('crypto', 'EVM mult_bps = 20001', await sim([alignEvm(good.r, good.s, good.y, 20001n)]), { revert: 'Invalid holder multiplier' });
+  record('crypto', 'EVM mult_bps = 25000 (old cap)', await sim([alignEvm(good.r, good.s, good.y, 25000n)]), { revert: 'Invalid holder multiplier' });
   record('crypto', 'EVM mult_bps = 9999', await sim([alignEvm(good.r, good.s, good.y, 9999n)]), { revert: 'Invalid holder multiplier' });
-  record('crypto', 'EVM forged Merkle proof', await sim([alignEvm(good.r, good.s, good.y, 25000n, evm.address, [0x1234n, 0x5678n])]), { revert: 'Invalid Merkle proof' });
+  record('crypto', 'EVM forged Merkle proof', await sim([alignEvm(good.r, good.s, good.y, 20000n, evm.address, [0x1234n, 0x5678n])]), { revert: 'Invalid Merkle proof' });
 
   const alignSn = (wallet, sig = [], mult = 10000n, proof = []) =>
     C('align_starknet_wallet', [wallet, ...arr(sig), mult, 0n, 0n, 0n, 0n, ...arr(proof)]);
   record('crypto', 'SN wallet = 0', await sim([alignSn(0n)]), { revert: 'Invalid Starknet wallet' });
   record('crypto', 'SN self-wallet shortcut, not in tree', await sim([alignSn(me.address)]), { revert: 'Invalid Merkle proof' });
-  record('crypto', 'SN mult_bps = 25001', await sim([alignSn(me.address, [], 25001n)]), { revert: 'Invalid holder multiplier' });
+  record('crypto', 'SN mult_bps = 20001', await sim([alignSn(me.address, [], 20001n)]), { revert: 'Invalid holder multiplier' });
+  record('crypto', 'SN mult_bps = 25000 (old cap)', await sim([alignSn(me.address, [], 25000n)]), { revert: 'Invalid holder multiplier' });
   record('crypto', 'SN undeployed SRC6 wallet', await sim([alignSn(other.address, [1n, 2n])]), { revertAny: true });
   record('crypto', 'SN wallet without is_valid_signature', await sim([alignSn(CONTRACT, [1n])]), { revertAny: true });
-  record('crypto', 'SN forged Merkle proof via self-shortcut', await sim([alignSn(me.address, [], 25000n, [0xabcn])]), { revert: 'Invalid Merkle proof' });
+  record('crypto', 'SN forged Merkle proof via self-shortcut', await sim([alignSn(me.address, [], 20000n, [0xabcn])]), { revert: 'Invalid Merkle proof' });
+  record('calendar', 'M-01 sequential gate locks Day 1 before check-in', await sim([C('claim_calendar_day', [1n])]), { revert: 'Calendar day locked' });
 
   // ---- 7. H-02 RNG Hardening Fixed (ECVRF Commit–Reveal) ----------------------------------
   console.log('\n7. H-02 RNG hardening verification (open_packs_batch removed, ECVRF commit-reveal active)');

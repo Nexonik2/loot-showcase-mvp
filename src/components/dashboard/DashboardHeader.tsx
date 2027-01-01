@@ -32,6 +32,7 @@ export default function DashboardHeader({
 }: DashboardHeaderProps) {
   const events = useFeedStore((state) => state.events);
   const advanceDay = useShowcaseStore((state) => state.advanceDay);
+  const totalCheckins = useShowcaseStore((state) => state.totalCheckins);
   const isDailyFaucetClaimed = useShowcaseStore((state) => state.isDailyFaucetClaimed);
   const claimedCalendarDays = useShowcaseStore((state) => state.claimedCalendarDays);
 
@@ -69,14 +70,14 @@ export default function DashboardHeader({
 
     const unclaimedFaucet = isDailyFaucetClaimed ? 0 : 1;
 
-    const currentProgressDay = Math.min(40, currentDay);
+    const currentProgressDay = Math.min(40, totalCheckins);
     const claimedSet = new Set(claimedCalendarDays);
     const unclaimedCalendar = SEASONAL_CALENDAR_CONFIG.filter(
       (c) => c.day <= currentProgressDay && !claimedSet.has(c.day)
     ).length;
 
     return unclaimedQuests + unclaimedFaucet + unclaimedCalendar;
-  }, [chainMode, starknetAddress, dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, currentDay]);
+  }, [chainMode, starknetAddress, dailyQuests, weeklyQuests, isDailyFaucetClaimed, claimedCalendarDays, totalCheckins]);
 
   // Continuous real-time countdown (2h local epoch in Sandbox, 24h onchain rollover in Sepolia)
   useEffect(() => {

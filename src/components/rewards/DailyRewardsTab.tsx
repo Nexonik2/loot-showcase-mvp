@@ -6,7 +6,16 @@ import DailyQuestCard from './DailyQuestCard';
 import { Button } from '@/components/ui/button';
 import { Flame, Check } from 'lucide-react';
 import InkDrop from '@/components/ui/InkDrop';
-import { useShowcaseStore, getActiveTutorialStep, type PackType } from '@/store/useShowcaseStore';
+import {
+  useShowcaseStore,
+  BASE_FAUCET_INK,
+  LATE_CATCHUP_WARMUP_CHECKINS,
+  LATE_CATCHUP_DURATION_CHECKINS,
+  computeEffectiveFaucetHolderBps,
+  computeNextSeasonWeekStreak,
+  getActiveTutorialStep,
+  type PackType,
+} from '@/store/useShowcaseStore';
 import { useChainStore } from '@/store/useChainStore';
 import { calculateShowcaseTotalYield } from '@/lib/inscriptionYield';
 import { SURFACE_THEMES, CONTROL_THEMES, TYPOGRAPHY_THEMES } from '@/lib/theme';
@@ -40,6 +49,10 @@ export default function DailyRewardsTab({
   const [timeUntilReset, setTimeUntilReset] = useState<string>('');
 
   const slots = useShowcaseStore((state) => state.slots);
+  const currentDay = useShowcaseStore((state) => state.currentDay);
+  const lastClaimDay = useShowcaseStore((state) => state.lastClaimDay);
+  const firstClaimDay = useShowcaseStore((state) => state.firstClaimDay);
+  const totalCheckins = useShowcaseStore((state) => state.totalCheckins);
   const claimMultiplierBonus = useShowcaseStore((state) => state.claimMultiplierBonus);
   const holderMultBps = useShowcaseStore((state) => state.holderMultBps);
   const tutorialDismissed = useShowcaseStore((state) => state.tutorialDismissed);
@@ -64,11 +77,23 @@ export default function DailyRewardsTab({
     return () => clearInterval(interval);
   }, []);
 
-  const streakBonusPercent = Math.min(60, streakCount * 10);
-  const baseClaim = 150;
-  const holderFactor = (holderMultBps || 10000) / 10000;
-  const baseMultiplier = holderFactor + streakBonusPercent / 100 + claimMultiplierBonus;
-  const faucetBaseClaim = Math.floor(baseClaim * baseMultiplier);
+  const previewStreak = isDailyClaimed
+    ? streakCount
+    : computeNextSeasonWeekStreak(streakCount, lastClaimDay, currentDay);
+  const streakBonusPercent = Math.min(60, previewStreak * 10);
+  const previewFirstClaimDay = firstClaimDay > 0 ? firstClaimDay : currentDay;
+  const previewCheckins = isDailyClaimed ? totalCheckins : totalCheckins + 1;
+  const baseHolderBps = Math.max(10000, holderMultBps || 10000);
+  const effHolderBps = computeEffectiveFaucetHolderBps(
+    baseHolderBps,
+    previewFirstClaimDay,
+    previewCheckins
+  );
+  const catchupBonusBps = Math.max(0, effHolderBps - baseHolderBps);
+  const catchupStep = previewCheckins - LATE_CATCHUP_WARMUP_CHECKINS + 1;
+  const calendarBoostPct = Math.round((claimMultiplierBonus || 0) * 100);
+  const totalMultBps = effHolderBps + streakBonusPercent * 100 + calendarBoostPct * 100;
+  const faucetBaseClaim = Math.floor((BASE_FAUCET_INK * totalMultBps) / 10000);
 
   const { claimableYield: inscriptionYield } = useMemo(
     () => calculateShowcaseTotalYield(slots),
@@ -92,11 +117,16 @@ export default function DailyRewardsTab({
                 Daily Faucet
               </h3>
               <span className={`px-1.5 py-0.5 rounded-full bg-amber-950/60 border border-amber-800/60 text-amber-300 text-[9px] whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
-                {streakCount}-Day Streak (+{streakBonusPercent}%)
+                {previewStreak}-Day Streak (+{streakBonusPercent}%)
               </span>
               {holderMultBps > 10000 && (
                 <span className={`px-1.5 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 text-[9px] whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
                   {(holderMultBps / 10000).toFixed(2).replace(/\.00$/, '.0')}x Holder
+                </span>
+              )}
+              {catchupBonusBps > 0 && (
+                <span className={`px-1.5 py-0.5 rounded-full bg-sky-950/60 border border-sky-700/60 text-sky-300 text-[9px] whitespace-nowrap ${TYPOGRAPHY_THEMES.numericValue}`}>
+                  +{(catchupBonusBps / 10000).toFixed(2)}x Catch-Up ({catchupStep}/{LATE_CATCHUP_DURATION_CHECKINS})
                 </span>
               )}
               {claimMultiplierBonus > 0 && (

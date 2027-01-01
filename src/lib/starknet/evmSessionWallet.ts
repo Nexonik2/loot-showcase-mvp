@@ -73,18 +73,18 @@ export interface ParsedEvmSignature {
 export const QA_TEST_WALLETS: ReadonlyArray<QaTestWallet> = [
   {
     index: 0,
-    label: 'Whale (2.5x)',
+    label: 'Whale (2.0x)',
     privKeyHex: '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     evmAddress: '0xfcad0b19bb29d4674531d6f115237e16afce377c',
-    multBps: 25000,
-    starterInk: 600,
+    multBps: 20000,
+    starterInk: 750,
   },
   {
     index: 1,
-    label: 'Veteran (2.0x)',
+    label: 'Veteran (1.8x)',
     privKeyHex: '0x0223456789abcdef0223456789abcdef0223456789abcdef0223456789abcdef',
     evmAddress: '0x4378b19baef554f4042972e5b9db042def17c424',
-    multBps: 20000,
+    multBps: 18000,
     starterInk: 400,
   },
   {
@@ -101,7 +101,7 @@ export const QA_TEST_WALLETS: ReadonlyArray<QaTestWallet> = [
     privKeyHex: '0x0423456789abcdef0423456789abcdef0423456789abcdef0423456789abcdef',
     evmAddress: '0xd9e745c5dc302d6429c36efa0cfffa61b7c246d3',
     multBps: 12000,
-    starterInk: 150,
+    starterInk: 200,
   },
 ];
 

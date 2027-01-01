@@ -568,8 +568,13 @@ export default function StarknetWalletModal({ isOpen, onClose }: StarknetWalletM
                       +{eligibility.starterInk} INK ({eligibility.starterExp}E/{eligibility.starterAdv}A/{eligibility.starterDeg}D) &middot;{' '}
                       <span className="text-emerald-300 font-mono">
                         {formatMultiplierBps(holderMultBps)} &rarr; {formatMultiplierBps(evmPreviewBps)}
-                        {evmPreviewBps === 25000 ? ' (cap)' : ''}
+                        {evmPreviewBps === 20000 ? ' (cap)' : ''}
                       </span>
+                      {eligibility.score >= 1400 && (
+                        <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300 font-semibold">
+                          {eligibility.score >= 3000 ? 'Overflow II' : 'Overflow I'} Bonus Packs
+                        </span>
+                      )}
                     </span>
                     <Button
                       type="button"
@@ -603,7 +608,7 @@ export default function StarknetWalletModal({ isOpen, onClose }: StarknetWalletM
               <div className="rounded-lg border border-bronze-bright/15 bg-obsidian-950/60 p-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-ivory">
-                    Starknet Lane <span className="font-normal text-neutral-400">(Realms L2, Golden Token, Beasts, Blobert)</span>
+                    Starknet Lane <span className="font-normal text-neutral-400">(Realms L2, Golden Token, Beasts, Blobert, Loot Survivor)</span>
                   </span>
                   {isStarknetAligned ? (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
@@ -704,8 +709,13 @@ export default function StarknetWalletModal({ isOpen, onClose }: StarknetWalletM
                           +{snEligibility.starterInk} INK ({snEligibility.starterExp}E/{snEligibility.starterAdv}A/{snEligibility.starterDeg}D) &middot;{' '}
                           <span className="text-emerald-300 font-mono">
                             {formatMultiplierBps(holderMultBps)} &rarr; {formatMultiplierBps(snPreviewBps)}
-                            {snPreviewBps === 25000 ? ' (cap)' : ''}
+                            {snPreviewBps === 20000 ? ' (cap)' : ''}
                           </span>
+                          {snEligibility.score >= 1400 && (
+                            <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300 font-semibold">
+                              {snEligibility.score >= 3000 ? 'Overflow II' : 'Overflow I'} Bonus Packs
+                            </span>
+                          )}
                         </span>
                         <Button
                           type="button"

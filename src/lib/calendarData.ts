@@ -7,8 +7,8 @@ export const SEASONAL_CALENDAR_CONFIG: CalendarRewardConfig[] = Array.from(
   (_, idx) => {
     const day = idx + 1;
 
-    // Daily Claim Bonus Milestones (Days 3, 9, 15, 21, 27)
-    if ([3, 9, 15, 21, 27].includes(day)) {
+    // Daily Claim Bonus Milestones — early_ramp (Days 2, 5, 9, 14, 22)
+    if ([2, 5, 9, 14, 22].includes(day)) {
       return {
         day,
         type: 'engine_builder',
@@ -18,8 +18,8 @@ export const SEASONAL_CALENDAR_CONFIG: CalendarRewardConfig[] = Array.from(
       };
     }
 
-    // Gacha Packs (Days 6, 18, 24, 33, 39) — No redundant explainer text
-    if (day === 6 || day === 24) {
+    // Gacha Packs — early_ramp (Days 3, 8, 11, 15, 28) — No redundant explainer text
+    if (day === 3 || day === 11) {
       return {
         day,
         type: 'gacha',
@@ -29,7 +29,7 @@ export const SEASONAL_CALENDAR_CONFIG: CalendarRewardConfig[] = Array.from(
         packCount: 1,
       };
     }
-    if (day === 18 || day === 39) {
+    if (day === 8 || day === 28) {
       return {
         day,
         type: 'gacha',
@@ -39,7 +39,7 @@ export const SEASONAL_CALENDAR_CONFIG: CalendarRewardConfig[] = Array.from(
         packCount: 2,
       };
     }
-    if (day === 33) {
+    if (day === 15) {
       return {
         day,
         type: 'gacha',
@@ -50,8 +50,8 @@ export const SEASONAL_CALENDAR_CONFIG: CalendarRewardConfig[] = Array.from(
       };
     }
 
-    // Wildcard Badges (Days 12, 30, 36) — No redundant explainer text
-    if (day === 12) {
+    // Wildcard Badges — early_ramp (Days 6, 12, 18) — No redundant explainer text
+    if (day === 6) {
       return {
         day,
         type: 'utility',
@@ -60,7 +60,7 @@ export const SEASONAL_CALENDAR_CONFIG: CalendarRewardConfig[] = Array.from(
         wildcardTier: 4,
       };
     }
-    if (day === 30) {
+    if (day === 12) {
       return {
         day,
         type: 'utility',
@@ -69,7 +69,7 @@ export const SEASONAL_CALENDAR_CONFIG: CalendarRewardConfig[] = Array.from(
         wildcardTier: 3,
       };
     }
-    if (day === 36) {
+    if (day === 18) {
       return {
         day,
         type: 'utility',

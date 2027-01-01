@@ -3,9 +3,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
+  BASE_FAUCET_INK,
   DEFAULT_TUTORIAL_PROGRESS,
   INSCRIBE_SETTINGS,
   PACK_CONFIGS,
+  computeEffectiveFaucetHolderBps,
   computeNextSeasonWeekStreak,
   getForgeCost,
   useShowcaseStore,
@@ -101,24 +103,33 @@ export function computeOptimisticFaucetState(
     | 'claimMultiplierBonus'
     | 'holderMultBps'
     | 'slots'
-  > & { lastClaimDay?: number; currentDay?: number }
+  > & { lastClaimDay?: number; currentDay?: number; firstClaimDay?: number; totalCheckins?: number }
 ): Partial<ShowcaseState> {
   if (state.isDailyFaucetClaimed) return {};
 
   const curDay = state.currentDay ?? 1;
   const lastClaim = state.lastClaimDay ?? 0;
+  const nextFirstClaimDay = (state.firstClaimDay ?? 0) > 0 ? (state.firstClaimDay ?? 0) : curDay;
+  const nextCheckins = (state.totalCheckins ?? 0) + 1;
   const nextStreak = computeNextSeasonWeekStreak(state.currentStreak, lastClaim, curDay);
   const streakBonusPct = Math.min(60, nextStreak * 10);
-  const holderBps = state.holderMultBps || 10000;
+  const effHolderBps = computeEffectiveFaucetHolderBps(
+    state.holderMultBps || 10000,
+    nextFirstClaimDay,
+    nextCheckins
+  );
   const calendarBoostPct = Math.round((state.claimMultiplierBonus || 0) * 100);
   const totalMultBps =
-    BigInt(holderBps) + BigInt(streakBonusPct) * 100n + BigInt(calendarBoostPct) * 100n;
-  const faucetBase = Number((150n * totalMultBps) / 10000n);
+    BigInt(effHolderBps) + BigInt(streakBonusPct) * 100n + BigInt(calendarBoostPct) * 100n;
+  const faucetBase = Number((BigInt(BASE_FAUCET_INK) * totalMultBps) / 10000n);
   const { claimableYield } = calculateShowcaseTotalYield(state.slots);
 
   return {
     inkBalance: state.inkBalance + faucetBase + claimableYield,
     lastClaimDay: curDay,
+    firstClaimDay: nextFirstClaimDay,
+    totalCheckins: nextCheckins,
+    calendarProgress: Math.min(CALENDAR_MAX_DAYS, nextCheckins),
     currentStreak: nextStreak,
     isDailyFaucetClaimed: true,
   };
@@ -134,10 +145,11 @@ export function computeOptimisticCalendarState(
     | 'unopenedPacks'
     | 'traits'
     | 'badges'
-  >,
+  > & { totalCheckins?: number },
   days: ReadonlyArray<number>
 ): Partial<ShowcaseState> {
   const claimedSet = new Set(state.claimedCalendarDays);
+  const unlockedCheckins = state.totalCheckins ?? 0;
   const updatedPacks = { ...state.unopenedPacks };
   const updatedTraits = { ...state.traits };
   const updatedBadges = { ...state.badges };
@@ -146,22 +158,22 @@ export function computeOptimisticCalendarState(
   let mutated = false;
 
   for (const day of days) {
-    if (day < 1 || day > CALENDAR_MAX_DAYS || day > state.currentDay || claimedSet.has(day)) {
+    if (day < 1 || day > CALENDAR_MAX_DAYS || day > unlockedCheckins || claimedSet.has(day)) {
       continue;
     }
     mutated = true;
     claimedSet.add(day);
 
-    if (day === 3 || day === 9 || day === 15 || day === 21 || day === 27) {
+    if (day === 2 || day === 5 || day === 9 || day === 14 || day === 22) {
       boostPct += 5;
-    } else if (day === 6 || day === 24) {
+    } else if (day === 3 || day === 11) {
       updatedPacks.adventurer = (updatedPacks.adventurer || 0) + 1;
-    } else if (day === 18 || day === 39) {
+    } else if (day === 8 || day === 28) {
       updatedPacks.explorer = (updatedPacks.explorer || 0) + 2;
-    } else if (day === 33) {
+    } else if (day === 15) {
       updatedPacks.degen = (updatedPacks.degen || 0) + 1;
-    } else if (day === 12 || day === 30 || day === 36) {
-      const tier = day === 12 ? 4 : day === 30 ? 3 : 2;
+    } else if (day === 6 || day === 12 || day === 18) {
+      const tier = day === 6 ? 4 : day === 12 ? 3 : 2;
       optimisticSeq += 1;
       const id = `opt-cal-d${day}-t${tier}-${optimisticSeq}`;
       updatedBadges[id] = { id, projectId: 'wildcard', shape: 'wildcard', tier };
@@ -286,7 +298,6 @@ export function computeOptimisticAdvanceDaysState(
 
   return {
     currentDay: nextDay,
-    calendarProgress: Math.min(CALENDAR_MAX_DAYS, nextDay),
     isDailyFaucetClaimed: false,
   };
 }
@@ -297,7 +308,9 @@ const EMPTY_ONCHAIN_STATE: Parameters<
   inkBalance: 0,
   currentDay: 1,
   lastClaimDay: 0,
-  calendarProgress: 1,
+  firstClaimDay: 0,
+  totalCheckins: 0,
+  calendarProgress: 0,
   claimedCalendarDays: [],
   currentStreak: 0,
   isDailyFaucetClaimed: false,
@@ -360,6 +373,8 @@ function snapshotSandboxBeforeSepolia() {
     inkBalance: s.inkBalance,
     currentDay: s.currentDay,
     lastClaimDay: s.lastClaimDay,
+    firstClaimDay: s.firstClaimDay,
+    totalCheckins: s.totalCheckins,
     calendarProgress: s.calendarProgress,
     claimedCalendarDays: s.claimedCalendarDays,
     currentStreak: s.currentStreak,
@@ -1201,7 +1216,7 @@ export const useChainStore = create<ChainState>()(
         const showcase = useShowcaseStore.getState();
         const claimedSet = new Set(showcase.claimedCalendarDays);
         const validDays = days.filter(
-          (d) => d >= 1 && d <= CALENDAR_MAX_DAYS && d <= showcase.currentDay && !claimedSet.has(d)
+          (d) => d >= 1 && d <= CALENDAR_MAX_DAYS && d <= showcase.totalCheckins && !claimedSet.has(d)
         );
         if (validDays.length === 0) return false;
 

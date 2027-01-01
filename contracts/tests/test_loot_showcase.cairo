@@ -9,7 +9,7 @@ use loot_showcase::alignment::{
     verify_poseidon_merkle_proof,
 };
 use loot_showcase::base64::encode_base64;
-use loot_showcase::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id};
+use loot_showcase::gacha::{expand_pack_skeletons, resolve_skeleton_badge_id, validate_pack_bias};
 use loot_showcase::loot_showcase::{ILootShowcaseDispatcher, ILootShowcaseDispatcherTrait};
 use loot_showcase::showcase_nft::{IShowcaseNFTDispatcher, IShowcaseNFTDispatcherTrait};
 use loot_showcase::standards::{
@@ -20,11 +20,11 @@ use loot_showcase::svg_renderer::{
 };
 use loot_showcase::synergy::{calculate_claimable_yield, set_showcase_slot};
 use loot_showcase::types::{
-    NONE_BIAS, NUM_BADGE_IDS, PACK_DEGEN, PACK_EXPLORER, PackStash, PackStashStorePacking,
-    PlayerState, PlayerStateStorePacking, SEASON_DURATION_SECS, SECONDS_PER_DAY,
-    ShowcaseGridStorePacking, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE,
-    combine_holder_mult_bps, decode_badge_id, empty_showcase_grid, encode_badge_id,
-    is_wildcard_id,
+    NONE_BIAS, NUM_BADGE_IDS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER, PackStash,
+    PackStashStorePacking, PlayerState, PlayerStateStorePacking, SEASON_DURATION_SECS,
+    SECONDS_PER_DAY, ShowcaseGridStorePacking, ShowcaseSlot, WILDCARD_PROJECT, WILDCARD_SHAPE,
+    combine_holder_mult_bps, compute_effective_faucet_holder_bps, decode_badge_id,
+    empty_showcase_grid, encode_badge_id, is_wildcard_id,
 };
 use loot_showcase::vrf::{
     STARK_ORDER_U256, VRF_KIND_FORGE, VRF_KIND_PACK, VrfProof, compute_dleq_challenge,
@@ -228,9 +228,23 @@ fn sorted_pair_root(leaf: felt252, sibling: felt252) -> felt252 {
 }
 
 fn test_merkle_root() -> felt252 {
-    // 2-leaf Merkle tree: leaf0 = aligned whale (2.5x, 600 INK, 1/1/1 packs), leaf1 = dummy sibling
-    let leaf0 = compute_eligibility_leaf(test_evm_addr(), 25000, 600, 1, 1, 1);
+    // 2-leaf Merkle tree: leaf0 = aligned whale (2.0x cap, 600 INK, 1/1/1 packs), leaf1 = dummy sibling
+    let leaf0 = compute_eligibility_leaf(test_evm_addr(), 20000, 600, 1, 1, 1);
     sorted_pair_root(leaf0, 0x999999)
+}
+
+fn unlock_checkins(dispatcher: ILootShowcaseDispatcher, player: ContractAddress, count: u8) {
+    let mut i: u8 = 0;
+    while i < count {
+        cheat_block_timestamp(
+            dispatcher.contract_address,
+            SEASON_START + i.into() * SECONDS_PER_DAY + 100,
+            CheatSpan::Indefinite,
+        );
+        cheat_caller_address(dispatcher.contract_address, player, CheatSpan::TargetCalls(1));
+        dispatcher.claim_daily_faucet();
+        i += 1;
+    }
 }
 
 fn deploy_full_stack(
@@ -308,7 +322,7 @@ fn align_test_whale(dispatcher: ILootShowcaseDispatcher) {
     let proof: Array<felt252> = array![0x999999];
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.align_evm_wallet(
-        test_evm_addr(), sig_r, sig_s, y_parity, 25000, 600, 1, 1, 1, proof.span(),
+        test_evm_addr(), sig_r, sig_s, y_parity, 20000, 600, 1, 1, 1, proof.span(),
     );
 }
 
@@ -331,8 +345,10 @@ fn test_bit_packing_and_badge_ids_roundtrip() {
         ink_balance: 987_654_321,
         last_claim_day: 39,
         current_streak: 6,
-        holder_mult_bps: 25000,
+        holder_mult_bps: 20000,
         calendar_boost_pct: 25,
+        first_claim_day: 15,
+        total_checkins: 22,
         calendar_claimed_mask: 0xab_cdef_1234,
         shiny: true,
         aligned: true,
@@ -367,9 +383,9 @@ fn test_bit_packing_and_badge_ids_roundtrip() {
 #[test]
 fn test_faucet_streak_rollover_and_holder_multiplier() {
     let dispatcher = deploy_showcase(test_merkle_root());
-    // Player B is unaligned (1.0x holder multiplier = 10000 bps)
+    // Player B is unaligned (1.0x holder multiplier = 10000 bps), BASE_FAUCET_INK = 300
     let mut d: u64 = 0;
-    let expected_unaligned: Array<u64> = array![165, 180, 195, 210, 225, 240, 240, 165];
+    let expected_unaligned: Array<u64> = array![330, 360, 390, 420, 450, 480, 480, 330];
     while d < 8 {
         cheat_block_timestamp(
             dispatcher.contract_address,
@@ -383,12 +399,12 @@ fn test_faucet_streak_rollover_and_holder_multiplier() {
         d += 1;
     }
 
-    // Player A aligned with 2.5x holder multiplier (25000 bps) on Day 8:
-    // Day 1 streak (+10% = +1000 bps) => total mult = 26000 bps => floor(150 * 2.6) = 390 INK
+    // Player A aligned with 2.0x holder multiplier (20000 bps) on Day 8:
+    // check-in #1 (warmup -> no catch-up), streak +10% => total mult = 21000 bps => floor(300 * 2.1) = 630 INK
     align_test_whale(dispatcher);
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     let whale_claim = dispatcher.claim_daily_faucet();
-    assert!(whale_claim == 390, "Unexpected 2.5x whale faucet payout");
+    assert!(whale_claim == 630, "Unexpected 2.0x whale faucet payout");
 }
 
 #[test]
@@ -403,9 +419,8 @@ fn test_faucet_rejects_double_claim_same_day() {
 #[test]
 fn test_full_40_day_calendar_parity() {
     let dispatcher = deploy_showcase(0);
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 42 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
+    unlock_checkins(dispatcher, player_b(), 40);
+    let ink_before_cal = dispatcher.get_player_snapshot(player_b()).state.ink_balance;
 
     let mut day: u8 = 1;
     while day <= 40 {
@@ -415,29 +430,29 @@ fn test_full_40_day_calendar_parity() {
     }
 
     let snap = dispatcher.get_player_snapshot(player_b());
-    // Boost days: 3,9,15,21,27 => +25%
+    // early_ramp boost days: 2,5,9,14,22 => +25%
     assert!(snap.state.calendar_boost_pct == 25, "Expected +25% calendar boost");
-    // Packs: Days 6,24 (1 Adv each = 2), Days 18,39 (2 Exp each = 4), Day 33 (1 Deg = 1)
+    // early_ramp packs: Days 3,11 (1 Adv each = 2), Days 8,28 (2 Exp each = 4), Day 15 (1 Deg = 1)
     assert!(snap.pack_stash.explorer_packs == 4, "Expected 4 explorer packs");
     assert!(snap.pack_stash.adventurer_packs == 2, "Expected 2 adventurer packs");
     assert!(snap.pack_stash.degen_packs == 1, "Expected 1 degen pack");
-    // Wildcards: Days 12 (T4), 30 (T3), 36 (T2)
+    // early_ramp wildcards: Days 6 (T4), 12 (T3), 18 (T2)
     assert!(
         dispatcher.balance_of(player_b(), encode_badge_id(4, WILDCARD_PROJECT, WILDCARD_SHAPE).into()) == 1,
-        "Missing Day 12 T4 Wildcard",
+        "Missing Day 6 T4 Wildcard",
     );
     assert!(
         dispatcher.balance_of(player_b(), encode_badge_id(3, WILDCARD_PROJECT, WILDCARD_SHAPE).into()) == 1,
-        "Missing Day 30 T3 Wildcard",
+        "Missing Day 12 T3 Wildcard",
     );
     assert!(
         dispatcher.balance_of(player_b(), encode_badge_id(2, WILDCARD_PROJECT, WILDCARD_SHAPE).into()) == 1,
-        "Missing Day 36 T2 Wildcard",
+        "Missing Day 18 T2 Wildcard",
     );
     // Trophy Day 40 => shiny = true
     assert!(snap.state.shiny, "Expected Day 40 shiny trait");
     // Remaining 26 resource days * 150 INK = 3900 INK
-    assert!(snap.state.ink_balance == 3900, "Expected 3900 calendar INK");
+    assert!(snap.state.ink_balance - ink_before_cal == 3900, "Expected 3900 calendar INK");
 }
 
 #[test]
@@ -483,21 +498,10 @@ fn test_split_rng_bias_invariance_and_batch_opening() {
         p += 1;
     }
 
-    // Real onchain buy + open batch 3 Degen packs using whale alignment
+    // Real onchain buy + open batch 3 Degen packs (2400 INK) using whale alignment + 4 check-ins
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
-    // Grant enough INK for 3 Degen packs (2550 INK): advance & claim 10 calendar resource days
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 25 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
-    let mut day: u8 = 1;
-    while day <= 23 {
-        if day != 3 && day != 6 && day != 9 && day != 12 && day != 15 && day != 18 && day != 21 {
-            cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-            dispatcher.claim_calendar_day(day);
-        }
-        day += 1;
-    }
+    unlock_checkins(dispatcher, player_a(), 4);
 
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.buy_packs(PACK_DEGEN, 3);
@@ -524,31 +528,18 @@ fn test_split_rng_bias_invariance_and_batch_opening() {
 fn test_all_three_forge_recipes_and_batch_and_inscribe() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher); // Gives 600 INK + 1 of each pack
-    // Claim Day 12 Calendar (T4 Wildcard) after advancing timestamp to Day 13
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 13 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
+    // Unlock 6 check-ins to claim Day 6 T4 Wildcard + INK days sequentially
+    unlock_checkins(dispatcher, player_a(), 6);
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(4));
-    dispatcher.claim_calendar_day(12); // +1 T4 Wildcard (id 323)
+    dispatcher.claim_calendar_day(6); // +1 T4 Wildcard (id 323)
     dispatcher.claim_calendar_day(1); // +150 INK
-    dispatcher.claim_calendar_day(2); // +150 INK
     dispatcher.claim_calendar_day(4); // +150 INK
+    dispatcher.claim_calendar_day(2); // +5% boost
 
-    // Open 1 Explorer pack & 1 Degen pack so player acquires badges naturally; then test ERC-1155 transfer + forge!
-    // Even simpler: fund player_b via calendar, open 12 Explorer packs to guarantee plenty of T5/T4 material
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 30 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
-    let mut d: u8 = 1;
-    while d <= 20 {
-        if d != 3 && d != 6 && d != 9 && d != 12 && d != 15 && d != 18 {
-            cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
-            dispatcher.claim_calendar_day(d);
-        }
-        d += 1;
-    }
+    // Fund player_b via 8 daily faucets (> 2400 INK), buy & open 12 Explorer packs (2400 INK)
+    unlock_checkins(dispatcher, player_b(), 8);
     cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
-    dispatcher.buy_packs(PACK_EXPLORER, 12); // 1800 INK => 60 badges!
+    dispatcher.buy_packs(PACK_EXPLORER, 12); // 2400 INK => 60 badges!
     let pulls = open_packs_vrf(dispatcher, player_b(), PACK_EXPLORER, 12, 0); // Shape 0 bias
     assert!(pulls.len() == 60, "Expected 60 badges");
 
@@ -742,14 +733,16 @@ fn test_evm_alignment_secp256k1_and_merkle() {
     assert!(dispatcher.is_evm_aligned(test_evm_addr()), "Expected EVM wallet aligned");
     let snap = dispatcher.get_player_snapshot(player_a());
     assert!(snap.state.aligned, "Expected aligned flag");
-    assert!(snap.state.holder_mult_bps == 25000, "Expected 2.5x mult");
+    assert!(snap.state.holder_mult_bps == 20000, "Expected 2.0x mult");
     assert!(snap.state.ink_balance == 600, "Expected 600 starter INK");
     assert!(snap.pack_stash.explorer_packs == 1 && snap.pack_stash.degen_packs == 1, "Starter packs mismatch");
 
-    let leaf0 = compute_eligibility_leaf(test_evm_addr(), 25000, 600, 1, 1, 1);
+    // Preserve historical golden JS/Cairo Merkle hash vector parity (pure hash check)
+    let golden_leaf = compute_eligibility_leaf(test_evm_addr(), 25000, 600, 1, 1, 1);
+    let golden_root = sorted_pair_root(golden_leaf, 0x999999);
     let expected_js_root: felt252 = 0x3a1aa19e3e250fecad4949eb7bf5d12d3cb0b676d3a1347255481533dbba8ae;
-    assert!(test_merkle_root() == expected_js_root, "JS/Cairo Merkle root mismatch");
-    assert!(verify_poseidon_merkle_proof(leaf0, array![0x999999].span(), test_merkle_root()), "Merkle check failed");
+    assert!(golden_root == expected_js_root, "JS/Cairo Merkle root mismatch");
+    assert!(verify_poseidon_merkle_proof(golden_leaf, array![0x999999].span(), golden_root), "Merkle check failed");
 }
 
 #[test]
@@ -765,7 +758,7 @@ fn test_evm_alignment_rejects_sybil_replay() {
     );
     cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
     dispatcher.align_evm_wallet(
-        test_evm_addr(), sig_r, sig_s, y_parity, 25000, 600, 1, 1, 1, array![0x999999].span(),
+        test_evm_addr(), sig_r, sig_s, y_parity, 20000, 600, 1, 1, 1, array![0x999999].span(),
     );
 }
 
@@ -773,12 +766,9 @@ fn test_evm_alignment_rejects_sybil_replay() {
 #[should_panic(expected: ('Wildcards cannot inscribe',))]
 fn test_inscribe_rejects_wildcard() {
     let dispatcher = deploy_showcase(0);
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 15 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
-    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(3));
-    dispatcher.claim_calendar_day(1); // +150 INK
-    dispatcher.claim_calendar_day(12); // +1 T4 Wildcard
+    unlock_checkins(dispatcher, player_b(), 6);
+    cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(2));
+    dispatcher.claim_calendar_day(6); // +1 T4 Wildcard (early_ramp)
     dispatcher.inscribe_slot(1, encode_badge_id(4, WILDCARD_PROJECT, WILDCARD_SHAPE));
 }
 
@@ -864,7 +854,7 @@ fn test_testnet_advance_days_day50_unlock() {
 
     cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
     let claimed = dispatcher.claim_daily_faucet();
-    assert!(claimed == 165, "player_b should remain active on Day 1");
+    assert!(claimed == 330, "player_b should remain active on Day 1");
 }
 
 #[test]
@@ -1044,7 +1034,7 @@ fn bench_claim_faucet() {
     let dispatcher = deploy_showcase(0);
     cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
     let claimed = dispatcher.claim_daily_faucet();
-    assert!(claimed == 165, "Expected 165 INK");
+    assert!(claimed == 330, "Expected 330 INK");
 }
 
 #[test]
@@ -1059,13 +1049,10 @@ fn bench_open_1_pack() {
 fn bench_open_5_packs() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 10 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
-    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(3));
-    dispatcher.claim_calendar_day(1); // +150
-    dispatcher.claim_calendar_day(2); // +150
-    dispatcher.buy_packs(PACK_EXPLORER, 4); // 1 starter + 4 = 5 packs
+    unlock_checkins(dispatcher, player_a(), 1);
+    cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(2));
+    dispatcher.claim_calendar_day(1); // +150 => 600 + 630 + 150 = 1380 INK
+    dispatcher.buy_packs(PACK_EXPLORER, 4); // 800 INK; 1 starter + 4 = 5 packs
     let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 5, 1);
     assert!(pulls.len() == 25, "Expected 25 badges");
 }
@@ -1074,19 +1061,9 @@ fn bench_open_5_packs() {
 fn bench_open_10_packs() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 25 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
-    let mut d: u8 = 1;
-    while d <= 17 {
-        if d != 3 && d != 6 && d != 9 && d != 12 && d != 15 {
-            cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-            dispatcher.claim_calendar_day(d);
-        }
-        d += 1;
-    }
+    unlock_checkins(dispatcher, player_a(), 3);
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    dispatcher.buy_packs(PACK_EXPLORER, 10);
+    dispatcher.buy_packs(PACK_EXPLORER, 10); // 2000 INK
     let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 10, 1);
     assert!(pulls.len() == 50, "Expected 50 badges");
 }
@@ -1095,19 +1072,9 @@ fn bench_open_10_packs() {
 fn bench_forge_1() {
     let dispatcher = deploy_showcase(test_merkle_root());
     align_test_whale(dispatcher);
-    cheat_block_timestamp(
-        dispatcher.contract_address, SEASON_START + 15 * SECONDS_PER_DAY, CheatSpan::Indefinite,
-    );
-    let mut d: u8 = 1;
-    while d <= 10 {
-        if d != 3 && d != 6 && d != 9 {
-            cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-            dispatcher.claim_calendar_day(d);
-        }
-        d += 1;
-    }
+    unlock_checkins(dispatcher, player_a(), 3);
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
-    dispatcher.buy_packs(PACK_EXPLORER, 10);
+    dispatcher.buy_packs(PACK_EXPLORER, 10); // 2000 INK
     let pulls = open_packs_vrf(dispatcher, player_a(), PACK_EXPLORER, 10, 0);
     let mut s0: Array<u16> = array![];
     let mut i: usize = 0;
@@ -1224,12 +1191,13 @@ fn test_snip12_starknet_alignment_hash_parity() {
     let expected: felt252 = 0x1cea3753ab6045713f28b16c08c8ddbc3037b4f6e55c0f33cfd2d28529edee9;
     assert!(got == expected, "SNIP-12 Rev 1 hash mismatch vs starknet.js");
 
-    // Commutative capped combiner checks
+    // Commutative capped combiner checks (2.00x / 20000 bps cap)
     assert!(combine_holder_mult_bps(10000, 15000) == 15000, "1.0 + 1.5 failed");
     assert!(combine_holder_mult_bps(15000, 15000) == 20000, "1.5 + 1.5 failed");
-    assert!(combine_holder_mult_bps(18000, 15000) == 23000, "1.8 + 1.5 failed");
-    assert!(combine_holder_mult_bps(15000, 18000) == 23000, "1.5 + 1.8 failed");
-    assert!(combine_holder_mult_bps(25000, 20000) == 25000, "2.5 + 2.0 cap failed");
+    assert!(combine_holder_mult_bps(16000, 16000) == 20000, "1.6 + 1.6 cap failed");
+    assert!(combine_holder_mult_bps(18000, 15000) == 20000, "1.8 + 1.5 cap failed");
+    assert!(combine_holder_mult_bps(15000, 18000) == 20000, "1.5 + 1.8 cap failed");
+    assert!(combine_holder_mult_bps(20000, 20000) == 20000, "2.0 + 2.0 cap failed");
 }
 
 #[test]
@@ -1279,7 +1247,7 @@ fn test_dual_lane_evm_plus_starknet_capped_commutative() {
     );
     let snap1 = dispatcher.get_player_snapshot(player_a());
     assert!(snap1.state.aligned && snap1.state.starknet_aligned, "Expected both lanes aligned");
-    assert!(snap1.state.holder_mult_bps == 25000, "Expected 2.5x cap");
+    assert!(snap1.state.holder_mult_bps == 20000, "Expected 2.0x cap");
     assert!(snap1.state.ink_balance == 1000, "Expected 600+400 INK");
     assert!(
         snap1.pack_stash.explorer_packs == 2
@@ -1288,7 +1256,7 @@ fn test_dual_lane_evm_plus_starknet_capped_commutative() {
         "Expected combined starter packs",
     );
 
-    // Case 2: Starknet (1.5x, 250) FIRST, then EVM (2.5x, 600) -> still capped 2.5x
+    // Case 2: Starknet (1.5x, 250) FIRST, then EVM (2.0x, 600) -> still capped 2.0x
     let (mock_sn2, mock_admin2) = deploy_mock_src6();
     let sn_leaf2 = compute_starknet_eligibility_leaf(mock_sn2, 15000, 250, 1, 0, 0);
     let sn_root2 = sorted_pair_root(sn_leaf2, 0x666666);
@@ -1306,7 +1274,7 @@ fn test_dual_lane_evm_plus_starknet_capped_commutative() {
     align_test_whale(dispatcher2);
     let snap2 = dispatcher2.get_player_snapshot(player_a());
     assert!(snap2.state.aligned && snap2.state.starknet_aligned, "Expected both lanes aligned");
-    assert!(snap2.state.holder_mult_bps == 25000, "Expected 2.5x cap regardless of order");
+    assert!(snap2.state.holder_mult_bps == 20000, "Expected 2.0x cap regardless of order");
     assert!(snap2.state.ink_balance == 850, "Expected 250+600 INK");
 
     // Case 3: Owner can rotate Starknet root
@@ -1336,4 +1304,151 @@ fn test_set_starknet_root_rejects_non_owner() {
     let dispatcher = deploy_showcase_with_roots(0, 0);
     cheat_caller_address(dispatcher.contract_address, player_a(), CheatSpan::TargetCalls(1));
     dispatcher.set_starknet_eligibility_merkle_root(0x123);
+}
+
+#[test]
+fn test_warmup_bounded_late_catchup_and_cap() {
+    // Pure helper checks across Day 1, Day 15 (+7000 bps), Day 30 (capped +10000 bps), and 20000 ceiling
+    assert!(compute_effective_faucet_holder_bps(10000, 1, 2) == 10000, "D1 gets 0 catchup");
+    assert!(compute_effective_faucet_holder_bps(10000, 15, 1) == 10000, "Checkin 1 warmup");
+    assert!(compute_effective_faucet_holder_bps(10000, 15, 2) == 17000, "Checkin 2 active");
+    assert!(compute_effective_faucet_holder_bps(10000, 15, 11) == 17000, "Checkin 11 active");
+    assert!(compute_effective_faucet_holder_bps(10000, 15, 12) == 10000, "Checkin 12 expired");
+    assert!(compute_effective_faucet_holder_bps(10000, 30, 5) == 20000, "D30 capped +10000");
+    assert!(compute_effective_faucet_holder_bps(16000, 25, 3) == 20000, "Combined capped 20000");
+
+    // End-to-end onchain check: player_b joins Day 15 (Week 2, +7000 bps bonus on check-ins #2..#11)
+    let dispatcher = deploy_showcase(0);
+    let mut i: u64 = 0;
+    while i < 12 {
+        let day = 15 + i;
+        cheat_block_timestamp(
+            dispatcher.contract_address,
+            SEASON_START + (day - 1) * SECONDS_PER_DAY + 100,
+            CheatSpan::Indefinite,
+        );
+        cheat_caller_address(dispatcher.contract_address, player_b(), CheatSpan::TargetCalls(1));
+        let claimed = dispatcher.claim_daily_faucet();
+        let snap = dispatcher.get_player_snapshot(player_b());
+        let raw_streak_pct: u64 = snap.state.current_streak.into() * 10;
+        let expected_streak_pct: u64 = if raw_streak_pct > 60 { 60 } else { raw_streak_pct };
+        let expected_holder_bps: u64 = if i == 0 || i == 11 { 10000 } else { 17000 };
+        let expected = (300_u64 * (expected_holder_bps + expected_streak_pct * 100)) / 10000;
+        assert!(claimed == expected, "Unexpected Day 15 late-catchup payout");
+        i += 1;
+    }
+    let final_snap = dispatcher.get_player_snapshot(player_b());
+    assert!(final_snap.state.first_claim_day == 15, "Expected first_claim_day 15");
+    assert!(final_snap.state.total_checkins == 12, "Expected total_checkins 12");
+
+    // Align after joining on Day 15: player_a aligns 1.6x, total still clamped at 2.0x (20000 bps)
+    let leaf_a = compute_starknet_eligibility_leaf(player_a(), 16000, 0, 0, 0, 0);
+    let disp2 = deploy_showcase_with_roots(0, leaf_a);
+    cheat_block_timestamp(
+        disp2.contract_address, SEASON_START + 14 * SECONDS_PER_DAY + 100, CheatSpan::Indefinite,
+    );
+    cheat_caller_address(disp2.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    disp2.claim_daily_faucet(); // #1 warmup -> 330
+    cheat_caller_address(disp2.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    disp2.align_starknet_wallet(player_a(), array![].span(), 16000, 0, 0, 0, 0, array![].span());
+    cheat_block_timestamp(
+        disp2.contract_address, SEASON_START + 15 * SECONDS_PER_DAY + 100, CheatSpan::Indefinite,
+    );
+    cheat_caller_address(disp2.contract_address, player_a(), CheatSpan::TargetCalls(1));
+    let aligned_late = disp2.claim_daily_faucet(); // #2 active: min(20000, 16000+7000)=20000 + 20% = 660
+    assert!(aligned_late == 660, "Expected 20000 total cap after late align");
+}
+
+#[test]
+fn test_s300_gacha_odds_bias_and_adventurer_project_bias() {
+    // validate_pack_bias accepts 0..15 and NONE_BIAS for Adventurer
+    validate_pack_bias(PACK_ADVENTURER, NONE_BIAS);
+    let mut b: u8 = 0;
+    while b < 16 {
+        validate_pack_bias(PACK_ADVENTURER, b);
+        b += 1;
+    }
+
+    // Empirical sweep over 200 packs (1000 rolls) per pack type
+    let entropy: felt252 = 0x5151_300_1234;
+    let player_felt: felt252 = player_a().into();
+    let mut exp_shape_hits: u32 = 0;
+    let mut exp_non_wc: u32 = 0;
+    let mut adv_wc: u32 = 0;
+    let mut adv_t2: u32 = 0;
+    let mut adv_proj_hits: u32 = 0;
+    let mut adv_non_wc: u32 = 0;
+    let mut deg_wc: u32 = 0;
+    let mut deg_proj_hits: u32 = 0;
+    let mut deg_non_wc: u32 = 0;
+
+    let mut p: u32 = 0;
+    while p < 200 {
+        let es = expand_pack_skeletons(entropy, player_felt, PACK_EXPLORER, p);
+        let as_ = expand_pack_skeletons(entropy, player_felt, PACK_ADVENTURER, p);
+        let ds = expand_pack_skeletons(entropy, player_felt, PACK_DEGEN, p);
+        let mut s: usize = 0;
+        while s < 5 {
+            let eid = resolve_skeleton_badge_id(*es.at(s), PACK_EXPLORER, 2);
+            if !is_wildcard_id(eid) {
+                exp_non_wc += 1;
+                let (_, _, sh) = decode_badge_id(eid);
+                if sh == 2 { exp_shape_hits += 1; }
+            }
+            let aid = resolve_skeleton_badge_id(*as_.at(s), PACK_ADVENTURER, 12);
+            if is_wildcard_id(aid) {
+                adv_wc += 1;
+            } else {
+                adv_non_wc += 1;
+                let (t, pr, _) = decode_badge_id(aid);
+                if t == 2 { adv_t2 += 1; }
+                if pr == 12 { adv_proj_hits += 1; }
+            }
+            let did = resolve_skeleton_badge_id(*ds.at(s), PACK_DEGEN, 12);
+            if is_wildcard_id(did) {
+                deg_wc += 1;
+            } else {
+                deg_non_wc += 1;
+                let (_, pr, _) = decode_badge_id(did);
+                if pr == 12 { deg_proj_hits += 1; }
+            }
+            s += 1;
+        }
+        p += 1;
+    }
+
+    assert!(adv_t2 > 0, "Adventurer should drop T2 badges");
+    assert!(adv_wc > deg_wc, "Adventurer 10% WC should exceed Degen 5%");
+    assert!(exp_shape_hits * 100 / exp_non_wc > 70, "Explorer shape bias ~80%");
+    assert!(adv_proj_hits * 100 / adv_non_wc > 8 && adv_proj_hits * 100 / adv_non_wc < 25, "Adventurer proj bias ~15%");
+    assert!(deg_proj_hits * 100 / deg_non_wc > 35 && deg_proj_hits * 100 / deg_non_wc < 55, "Degen proj bias ~45%");
+}
+
+#[test]
+fn test_hyperloot_svg_metadata_project_12() {
+    let (game, _, _) = deploy_full_stack(0, 0);
+    // Project 12, Shape 0, Tier 5 => id = 4*64 + 12*4 + 0 = 304
+    let uri = game.uri(encode_badge_id(5, 12, 0).into());
+    assert!(uri.len() > 200, "HyperLoot uri non-empty");
+    // Check substring "HyperLoot" appears in JSON metadata
+    let needle: ByteArray = "HyperLoot";
+    let mut found = false;
+    if uri.len() >= needle.len() {
+        let max_i = uri.len() - needle.len();
+        let mut i: usize = 0;
+        while i <= max_i && !found {
+            let mut m = true;
+            let mut j: usize = 0;
+            while j < needle.len() {
+                if uri.at(i + j).unwrap() != needle.at(j).unwrap() {
+                    m = false;
+                    break;
+                }
+                j += 1;
+            }
+            if m { found = true; }
+            i += 1;
+        }
+    }
+    assert!(found, "Expected HyperLoot in project 12 metadata");
 }

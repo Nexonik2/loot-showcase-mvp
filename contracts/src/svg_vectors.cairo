@@ -72,7 +72,7 @@ pub fn get_project_name(project: u8) -> ByteArray {
     } else if project == 9 { "Loot Survivor"
     } else if project == 10 { "Loot Characters"
     } else if project == 11 { "Explorers"
-    } else if project == 12 { "M3taLoot"
+    } else if project == 12 { "HyperLoot"
     } else if project == 13 { "Ability Score"
     } else if project == 14 { "Loot Alliance"
     } else if project == 15 { "LootWatcher"
@@ -252,7 +252,7 @@ pub fn append_crest_mask_content(ref out: ByteArray, project: u8) {
     } else if project == 11 {
         out.append(@"<path d='M 50 27 A 3.5 3.5 0 1 0 50 34 A 3.5 3.5 0 1 0 50 27 Z' fill='none' stroke='#fff' stroke-width='2'/><path d='M 39 39 L 50 34 L 61 39 Z M 38 66 H 62 L 59 71 H 41 Z' fill='none' stroke='#fff' stroke-width='2'/><path d='M 41 39 L 39 66 M 59 39 L 61 66' fill='none' stroke='#fff' stroke-width='2.1'/><path d='M 50 45 C 53.5 50 55 54 54 57.5 C 53 60.5 47 60.5 46 57.5 C 45 54 46.5 50 50 45 Z' fill='#fff'/><g transform='translate(1.25,1.45)'><path d='M 50 45 C 53.5 50 55 54 54 57.5 C 53 60.5 47 60.5 46 57.5 C 45 54 46.5 50 50 45 Z' fill='#000'/></g><g transform='translate(0.75,0.9)'><path d='M 50 27 A 3.5 3.5 0 1 0 50 34 A 3.5 3.5 0 1 0 50 27 Z' fill='none' stroke='#000' stroke-width='2'/><path d='M 39 39 L 50 34 L 61 39 Z M 38 66 H 62 L 59 71 H 41 Z' fill='none' stroke='#000' stroke-width='2'/><path d='M 41 39 L 39 66 M 59 39 L 61 66' fill='none' stroke='#000' stroke-width='2.1'/></g>");
     } else if project == 12 {
-        out.append(@"<path d='M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z' fill='none' stroke='#fff' stroke-width='2.25'/><path d='M 43 32 L 50 43 L 57 32 M 50 43 V 65' fill='none' stroke='#fff' stroke-width='1.9'/><path d='M 40 46 L 44 38 M 60 46 L 56 38' fill='none' stroke='#fff' stroke-width='1.8'/><g transform='translate(0.75,0.9)'><path d='M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z' fill='none' stroke='#000' stroke-width='2.25'/><path d='M 43 32 L 50 43 L 57 32 M 50 43 V 65' fill='none' stroke='#000' stroke-width='1.9'/><path d='M 40 46 L 44 38 M 60 46 L 56 38' fill='none' stroke='#000' stroke-width='1.8'/></g>");
+        out.append(@"<path d='M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z' fill='none' fill-rule='evenodd' stroke='#fff' stroke-width='2.2'/><path d='M 50 33.5 V 47.5 M 38.5 38.5 L 40.5 47 M 61.5 38.5 L 59.5 47 M 33 50.5 Q 50 48 67 50.5' fill='none' stroke='#fff' stroke-width='1.5'/><path d='M 22 36.5 L 25.5 33.5 L 27.5 38 L 24 41 Z M 78 36.5 L 74.5 33.5 L 72.5 38 L 76 41 Z' fill='#fff'/><g transform='translate(1.25,1.45)'><path d='M 22 36.5 L 25.5 33.5 L 27.5 38 L 24 41 Z M 78 36.5 L 74.5 33.5 L 72.5 38 L 76 41 Z' fill='#000'/></g><g transform='translate(0.75,0.9)'><path d='M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z' fill='none' fill-rule='evenodd' stroke='#000' stroke-width='2.2'/><path d='M 50 33.5 V 47.5 M 38.5 38.5 L 40.5 47 M 61.5 38.5 L 59.5 47 M 33 50.5 Q 50 48 67 50.5' fill='none' stroke='#000' stroke-width='1.5'/></g>");
     } else if project == 13 {
         out.append(@"<path d='M 50 29 L 68 39.5 V 60.5 L 50 71 L 32 60.5 V 39.5 Z' fill='none' stroke='#fff' stroke-width='2.25'/><path d='M 50 38 L 61.5 57.5 H 38.5 Z' fill='none' stroke='#fff' stroke-width='2'/><path d='M 50 29 V 38 M 68 39.5 L 50 38 M 32 39.5 L 50 38 M 68 39.5 L 61.5 57.5 M 32 39.5 L 38.5 57.5 M 68 60.5 L 61.5 57.5 M 32 60.5 L 38.5 57.5 M 50 71 L 61.5 57.5 M 50 71 L 38.5 57.5' fill='none' stroke='#fff' stroke-width='1.75'/><g transform='translate(0.75,0.9)'><path d='M 50 29 L 68 39.5 V 60.5 L 50 71 L 32 60.5 V 39.5 Z' fill='none' stroke='#000' stroke-width='2.25'/><path d='M 50 38 L 61.5 57.5 H 38.5 Z' fill='none' stroke='#000' stroke-width='2'/><path d='M 50 29 V 38 M 68 39.5 L 50 38 M 32 39.5 L 50 38 M 68 39.5 L 61.5 57.5 M 32 39.5 L 38.5 57.5 M 68 60.5 L 61.5 57.5 M 32 60.5 L 38.5 57.5 M 50 71 L 61.5 57.5 M 50 71 L 38.5 57.5' fill='none' stroke='#000' stroke-width='1.75'/></g>");
     } else if project == 14 {
@@ -290,7 +290,7 @@ pub fn append_crest_recess_wall(ref out: ByteArray, project: u8) {
     } else if project == 11 {
         out.append(@"<g transform='translate(-0.75,-0.9)' opacity='0.92'><path d='M 50 27 A 3.5 3.5 0 1 0 50 34 A 3.5 3.5 0 1 0 50 27 Z' fill='none' stroke='#000' stroke-width='2.55'/><path d='M 39 39 L 50 34 L 61 39 Z M 38 66 H 62 L 59 71 H 41 Z' fill='none' stroke='#000' stroke-width='2.55'/><path d='M 41 39 L 39 66 M 59 39 L 61 66' fill='none' stroke='#000' stroke-width='2.65'/><path d='M 50 45 C 53.5 50 55 54 54 57.5 C 53 60.5 47 60.5 46 57.5 C 45 54 46.5 50 50 45 Z' fill='#000'/></g>");
     } else if project == 12 {
-        out.append(@"<g transform='translate(-0.75,-0.9)' opacity='0.92'><path d='M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z' fill='none' stroke='#000' stroke-width='2.8'/><path d='M 43 32 L 50 43 L 57 32 M 50 43 V 65' fill='none' stroke='#000' stroke-width='2.45'/><path d='M 40 46 L 44 38 M 60 46 L 56 38' fill='none' stroke='#000' stroke-width='2.35'/></g>");
+        out.append(@"<g transform='translate(-0.75,-0.9)' opacity='0.92'><path d='M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z' fill='none' fill-rule='evenodd' stroke='#000' stroke-width='2.75'/><path d='M 50 33.5 V 47.5 M 38.5 38.5 L 40.5 47 M 61.5 38.5 L 59.5 47 M 33 50.5 Q 50 48 67 50.5' fill='none' stroke='#000' stroke-width='2.05'/><path d='M 22 36.5 L 25.5 33.5 L 27.5 38 L 24 41 Z M 78 36.5 L 74.5 33.5 L 72.5 38 L 76 41 Z' fill='#000'/></g>");
     } else if project == 13 {
         out.append(@"<g transform='translate(-0.75,-0.9)' opacity='0.92'><path d='M 50 29 L 68 39.5 V 60.5 L 50 71 L 32 60.5 V 39.5 Z' fill='none' stroke='#000' stroke-width='2.8'/><path d='M 50 38 L 61.5 57.5 H 38.5 Z' fill='none' stroke='#000' stroke-width='2.55'/><path d='M 50 29 V 38 M 68 39.5 L 50 38 M 32 39.5 L 50 38 M 68 39.5 L 61.5 57.5 M 32 39.5 L 38.5 57.5 M 68 60.5 L 61.5 57.5 M 32 60.5 L 38.5 57.5 M 50 71 L 61.5 57.5 M 50 71 L 38.5 57.5' fill='none' stroke='#000' stroke-width='2.3'/></g>");
     } else if project == 14 {
@@ -427,13 +427,13 @@ pub fn append_crest_recess_rim(ref out: ByteArray, project: u8, bezel_light: @By
         out.append(@"</g>");
     } else if project == 12 {
         out.append(@"<g transform='translate(0.65,0.8)' opacity='0.68'>");
-        out.append(@"<path d='M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z' fill='none' stroke='");
+        out.append(@"<path d='M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z' fill='none' fill-rule='evenodd' stroke='");
         out.append(bezel_light);
-        out.append(@"' stroke-width='2.25'/><path d='M 43 32 L 50 43 L 57 32 M 50 43 V 65' fill='none' stroke='");
+        out.append(@"' stroke-width='2.2'/><path d='M 50 33.5 V 47.5 M 38.5 38.5 L 40.5 47 M 61.5 38.5 L 59.5 47 M 33 50.5 Q 50 48 67 50.5' fill='none' stroke='");
         out.append(bezel_light);
-        out.append(@"' stroke-width='1.9'/><path d='M 40 46 L 44 38 M 60 46 L 56 38' fill='none' stroke='");
+        out.append(@"' stroke-width='1.5'/><path d='M 22 36.5 L 25.5 33.5 L 27.5 38 L 24 41 Z M 78 36.5 L 74.5 33.5 L 72.5 38 L 76 41 Z' fill='");
         out.append(bezel_light);
-        out.append(@"' stroke-width='1.8'/>");
+        out.append(@"'/>");
         out.append(@"</g>");
     } else if project == 13 {
         out.append(@"<g transform='translate(0.65,0.8)' opacity='0.68'>");
@@ -524,9 +524,9 @@ pub fn append_crest_washes(ref out: ByteArray, project: u8, inner_rim: @ByteArra
         out.append(inner_rim);
         out.append(@"' fill-opacity='0.165'/>");
     } else if project == 12 {
-        out.append(@"<path d='M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z' fill='#000' fill-opacity='0.081'/><path d='M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z' fill='");
+        out.append(@"<path d='M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z' fill='#000' fill-opacity='0.09' fill-rule='evenodd'/><path d='M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z' fill='");
         out.append(inner_rim);
-        out.append(@"' fill-opacity='0.099'/>");
+        out.append(@"' fill-opacity='0.11' fill-rule='evenodd'/>");
     } else if project == 13 {
         out.append(@"<path d='M 50 29 L 68 39.5 V 60.5 L 50 71 L 32 60.5 V 39.5 Z' fill='#000' fill-opacity='0.068'/><path d='M 50 29 L 68 39.5 V 60.5 L 50 71 L 32 60.5 V 39.5 Z' fill='");
         out.append(inner_rim);
@@ -652,13 +652,13 @@ pub fn append_crest_body(ref out: ByteArray, project: u8, grad_id: @ByteArray) {
         out.append(grad_id);
         out.append(@")'/>");
     } else if project == 12 {
-        out.append(@"<path d='M 43 32 L 50 38 L 57 32 L 69 39 L 65 49 L 60 46 V 69 L 50 65 L 40 69 V 46 L 35 49 L 31 39 Z' fill='none' stroke='url(#");
+        out.append(@"<path d='M 28.5 42.5 L 33 47 L 38.5 37 L 43.5 45 L 50 32 L 56.5 45 L 61.5 37 L 67 47 L 71.5 42.5 C 73.5 51.5 73.5 59 67 64 Q 50 71 33 64 C 26.5 59 26.5 51.5 28.5 42.5 Z M 33.5 56.5 C 33.5 51.5 66.5 51.5 66.5 56.5 C 66.5 62 59 64 50 64 C 41 64 33.5 62 33.5 56.5 Z' fill='none' fill-rule='evenodd' stroke='url(#");
         out.append(grad_id);
-        out.append(@")' stroke-width='2.25'/><path d='M 43 32 L 50 43 L 57 32 M 50 43 V 65' fill='none' stroke='url(#");
+        out.append(@")' stroke-width='2.2'/><path d='M 50 33.5 V 47.5 M 38.5 38.5 L 40.5 47 M 61.5 38.5 L 59.5 47 M 33 50.5 Q 50 48 67 50.5' fill='none' stroke='url(#");
         out.append(grad_id);
-        out.append(@")' stroke-width='1.9' stroke-opacity='0.9'/><path d='M 40 46 L 44 38 M 60 46 L 56 38' fill='none' stroke='url(#");
+        out.append(@")' stroke-width='1.5' stroke-opacity='0.8'/><path d='M 22 36.5 L 25.5 33.5 L 27.5 38 L 24 41 Z M 78 36.5 L 74.5 33.5 L 72.5 38 L 76 41 Z' fill='url(#");
         out.append(grad_id);
-        out.append(@")' stroke-width='1.8' stroke-opacity='0.8'/>");
+        out.append(@")'/>");
     } else if project == 13 {
         out.append(@"<path d='M 50 29 L 68 39.5 V 60.5 L 50 71 L 32 60.5 V 39.5 Z' fill='none' stroke='url(#");
         out.append(grad_id);

@@ -5,6 +5,7 @@ import { CheckCircle2 } from 'lucide-react';
 import {
   useShowcaseStore,
   DEFAULT_TUTORIAL_PROGRESS,
+  PACK_CONFIGS,
   TUTORIAL_STEP_ORDER,
   TUTORIAL_REWARDS,
   type TutorialProgress,
@@ -140,7 +141,7 @@ export default function TutorialStrip({
           : sponsoredActive
             ? 'Connect your Sepolia wallet in the top bar, then claim in Rewards — your first onchain claim auto-deploys gaslessly via AVNU.'
             : 'Connect & deploy your Sepolia session wallet in the top bar, then claim your Daily Faucet in Rewards.'
-        : 'Open Rewards to claim your Daily Faucet & Day 1 Calendar gift.',
+        : 'Open Rewards to claim your Daily Faucet (unlocks Calendar Day 1).',
       rewardBadge: isSepoliaMode ? (
         sepoliaGuideChip
       ) : (
@@ -154,7 +155,7 @@ export default function TutorialStrip({
     boughtPack: {
       id: 'boughtPack',
       title: 'Buy an Explorer Pack',
-      description: 'Head to Packs and buy an Explorer Pack (150 INK) for your first 5 badges.',
+      description: `Head to Packs and buy an Explorer Pack (${PACK_CONFIGS.explorer.cost} INK) for your first 5 badges.`,
       rewardBadge: isSepoliaMode ? (
         sepoliaGuideChip
       ) : (
@@ -198,8 +199,8 @@ export default function TutorialStrip({
           +{TUTORIAL_REWARDS.forgedBadge} <InkDrop />
         </>
       ),
-      ctaLabel: hasForgeCandidate || inkBalance < 150 ? 'Go to Forge' : 'Go to Packs',
-      onAction: hasForgeCandidate || inkBalance < 150 ? onGoToForge : onGoToPacks,
+      ctaLabel: hasForgeCandidate || inkBalance < PACK_CONFIGS.explorer.cost ? 'Go to Forge' : 'Go to Packs',
+      onAction: hasForgeCandidate || inkBalance < PACK_CONFIGS.explorer.cost ? onGoToForge : onGoToPacks,
     },
     inscribedBadge: {
       id: 'inscribedBadge',

@@ -551,13 +551,13 @@ describe('2. StarknetTxQueue — Coalescing, barrier fusion, drain-only sync & r
 });
 
 describe('3. Cairo-exact optimistic helpers (zero Sandbox tutorial leakage)', () => {
-  it('computes daily faucet payout using BigInt Cairo math', () => {
+  it('computes daily faucet payout using BigInt Cairo math (S_300_trad + warmup_bounded)', () => {
     const out = chainStoreMod.computeOptimisticFaucetState({
       inkBalance: 100,
       currentStreak: 0,
       isDailyFaucetClaimed: false,
       claimMultiplierBonus: 0.15,
-      holderMultBps: 25000,
+      holderMultBps: 20000,
       slots: {
         1: { id: 's1', tier: 5, projectId: 'realms', shape: 'circle' },
         2: { id: 's2', tier: 5, projectId: 'realms', shape: 'square' },
@@ -569,10 +569,12 @@ describe('3. Cairo-exact optimistic helpers (zero Sandbox tutorial leakage)', ()
         8: null,
       },
     });
-    // totalMultBps = 25000 + 1000 + 1500 = 27500 -> floor(150 * 27500 / 10000) = 412
+    // totalMultBps = 20000 + 1000 + 1500 = 22500 -> floor(300 * 22500 / 10000) = 675
     // showcase yield: 2 * 1.25 + 2 * 1.25 = 5.0 -> claimable = 5
-    assert.equal(out.inkBalance, 100 + 412 + 5);
+    assert.equal(out.inkBalance, 100 + 675 + 5);
     assert.equal(out.currentStreak, 1);
+    assert.equal(out.totalCheckins, 1);
+    assert.equal(out.firstClaimDay, 1);
     assert.equal(out.isDailyFaucetClaimed, true);
 
     const wrapped = chainStoreMod.computeOptimisticFaucetState({
@@ -580,6 +582,8 @@ describe('3. Cairo-exact optimistic helpers (zero Sandbox tutorial leakage)', ()
       currentStreak: 7,
       lastClaimDay: 7,
       currentDay: 8,
+      firstClaimDay: 1,
+      totalCheckins: 7,
       isDailyFaucetClaimed: false,
       claimMultiplierBonus: 0,
       holderMultBps: 10000,
@@ -587,17 +591,93 @@ describe('3. Cairo-exact optimistic helpers (zero Sandbox tutorial leakage)', ()
     });
     assert.equal(wrapped.currentStreak, 1);
     assert.equal(wrapped.lastClaimDay, 8);
-    assert.equal(wrapped.inkBalance, 165);
+    assert.equal(wrapped.inkBalance, 330);
+
+    // Late joiner Day 15 (+7000 bps): #1 warmup=1.00x, #2 active=1.70x, #11 active=1.70x, #12 expired=1.00x
+    const emptySlots = { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null };
+    const lj1 = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 0,
+      lastClaimDay: 0,
+      currentDay: 15,
+      firstClaimDay: 0,
+      totalCheckins: 0,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 10000,
+      slots: emptySlots,
+    });
+    assert.equal(lj1.inkBalance, 330); // (1.00 + 0.10) * 300
+    assert.equal(lj1.firstClaimDay, 15);
+    assert.equal(lj1.totalCheckins, 1);
+
+    const lj2 = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 1,
+      lastClaimDay: 15,
+      currentDay: 16,
+      firstClaimDay: 15,
+      totalCheckins: 1,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 10000,
+      slots: emptySlots,
+    });
+    assert.equal(lj2.inkBalance, 570); // (1.70 + 0.20) * 300
+
+    const lj11 = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 1,
+      lastClaimDay: 24,
+      currentDay: 25,
+      firstClaimDay: 15,
+      totalCheckins: 10,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 10000,
+      slots: emptySlots,
+    });
+    assert.equal(lj11.inkBalance, 570); // #11 still gets +0.70x
+
+    const lj12 = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 2,
+      lastClaimDay: 25,
+      currentDay: 26,
+      firstClaimDay: 15,
+      totalCheckins: 11,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 10000,
+      slots: emptySlots,
+    });
+    assert.equal(lj12.inkBalance, 390); // #12 back to (1.00 + 0.30) * 300
+
+    const ljCapped = chainStoreMod.computeOptimisticFaucetState({
+      inkBalance: 0,
+      currentStreak: 0,
+      lastClaimDay: 24,
+      currentDay: 25,
+      firstClaimDay: 25,
+      totalCheckins: 1,
+      isDailyFaucetClaimed: false,
+      claimMultiplierBonus: 0,
+      holderMultBps: 16000,
+      slots: emptySlots,
+    });
+    assert.equal(ljCapped.inkBalance, 630); // min(20000, 16000+10000)=20000 + 10% = 21000 -> 630
 
     const sameWeek = chainStoreMod.computeOptimisticFaucetState({
       inkBalance: 0,
       currentStreak: 1,
       lastClaimDay: 1,
       currentDay: 5,
+      firstClaimDay: 1,
+      totalCheckins: 1,
       isDailyFaucetClaimed: false,
       claimMultiplierBonus: 0,
       holderMultBps: 10000,
-      slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
+      slots: emptySlots,
     });
     assert.equal(sameWeek.currentStreak, 2);
     assert.equal(sameWeek.lastClaimDay, 5);
@@ -607,10 +687,12 @@ describe('3. Cairo-exact optimistic helpers (zero Sandbox tutorial leakage)', ()
       currentStreak: 2,
       lastClaimDay: 5,
       currentDay: 8,
+      firstClaimDay: 1,
+      totalCheckins: 2,
       isDailyFaucetClaimed: false,
       claimMultiplierBonus: 0,
       holderMultBps: 10000,
-      slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
+      slots: emptySlots,
     });
     assert.equal(crossWeek.currentStreak, 1);
     assert.equal(crossWeek.lastClaimDay, 8);
@@ -620,43 +702,66 @@ describe('3. Cairo-exact optimistic helpers (zero Sandbox tutorial leakage)', ()
       currentStreak: 3,
       lastClaimDay: 1,
       currentDay: 30,
+      firstClaimDay: 1,
+      totalCheckins: 3,
       isDailyFaucetClaimed: false,
       claimMultiplierBonus: 0,
       holderMultBps: 10000,
-      slots: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null, 8: null },
+      slots: emptySlots,
     });
     assert.equal(longGap.currentStreak, 1);
     assert.equal(longGap.lastClaimDay, 30);
   });
 
-  it('computes calendar, buy, inscribe, forge, open, and advance states without tutorial bonuses', () => {
+  it('computes calendar (M-01 sequential + early_ramp), buy, inscribe, forge, open, adv & HyperLoot bias', () => {
+    const lockedCal = chainStoreMod.computeOptimisticCalendarState(
+      {
+        inkBalance: 0,
+        currentDay: 20,
+        totalCheckins: 1,
+        claimedCalendarDays: [],
+        claimMultiplierBonus: 0,
+        unopenedPacks: { explorer: 0, adventurer: 0, degen: 0 },
+        traits: {},
+        badges: {},
+      },
+      [1, 2]
+    );
+    assert.equal(lockedCal.inkBalance, 150); // day 1 unlocked; day 2 locked behind totalCheckins=1
+    assert.deepEqual(lockedCal.claimedCalendarDays, [1]);
+
     const cal = chainStoreMod.computeOptimisticCalendarState(
       {
         inkBalance: 0,
         currentDay: 40,
+        totalCheckins: 40,
         claimedCalendarDays: [1],
         claimMultiplierBonus: 0,
         unopenedPacks: { explorer: 0, adventurer: 0, degen: 0 },
         traits: {},
         badges: {},
       },
-      [1, 2, 3, 6, 12, 18, 30, 33, 36, 40, 41]
+      [1, 2, 3, 4, 6, 8, 12, 15, 18, 40, 41]
     );
-    assert.equal(cal.inkBalance, 150); // day 2 only
-    assert.equal(cal.claimMultiplierBonus, 0.05); // day 3
-    assert.equal(cal.unopenedPacks.adventurer, 1); // day 6
-    assert.equal(cal.unopenedPacks.explorer, 2); // day 18
-    assert.equal(cal.unopenedPacks.degen, 1); // day 33
+    assert.equal(cal.inkBalance, 150); // day 4 only
+    assert.equal(cal.claimMultiplierBonus, 0.05); // day 2
+    assert.equal(cal.unopenedPacks.adventurer, 1); // day 3
+    assert.equal(cal.unopenedPacks.explorer, 2); // day 8
+    assert.equal(cal.unopenedPacks.degen, 1); // day 15
     assert.equal(cal.traits.shiny, true); // day 40
-    assert.equal(Object.keys(cal.badges).length, 3); // days 12, 30, 36 wildcards
+    assert.equal(Object.keys(cal.badges).length, 3); // days 6, 12, 18 wildcards
 
     const buy = chainStoreMod.computeOptimisticBuyPacksState(
       { inkBalance: 500, unopenedPacks: { explorer: 1, adventurer: 0, degen: 0 } },
       'explorer',
       2
     );
-    assert.equal(buy.inkBalance, 200);
+    assert.equal(buy.inkBalance, 100); // 2 * 200
     assert.equal(buy.unopenedPacks.explorer, 3);
+
+    assert.equal(codecMod.encodeBadgeId(5, 'hyperloot', 'circle'), 304);
+    assert.equal(codecMod.biasToUint8('adventurer', { projectId: 'hyperloot' }), 12);
+    assert.equal(codecMod.biasToUint8('degen', { projectId: 'hyperloot' }), 12);
 
     const badge = { id: 'b1', tier: 5, projectId: 'realms', shape: 'circle' };
     const insc = chainStoreMod.computeOptimisticInscribeState(

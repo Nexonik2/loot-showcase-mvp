@@ -193,11 +193,12 @@ pub mod LootShowcase {
     };
     use crate::synergy::{calculate_claimable_yield, set_showcase_slot, swap_showcase_slots_in_grid};
     use crate::types::{
-        BASE_FAUCET_INK, CALENDAR_DAYS, MAX_BATCH_SIZE, MAX_STARTER_INK, MAX_STARTER_PACKS,
-        NUM_BADGE_IDS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER, POST_SEASON_DURATION_SECS,
-        PackStash, PendingForgeCommit, PendingPackCommit, PlayerState, SEASON_DAYS,
-        SEASON_DURATION_SECS, SECONDS_PER_DAY, ShowcaseGrid, ShowcaseSlot, WILDCARD_PROJECT,
-        WILDCARD_SHAPE, combine_holder_mult_bps, compute_next_season_week_streak, decode_badge_id,
+        BASE_FAUCET_INK, CALENDAR_DAYS, HOLDER_MULT_CAP_BPS, MAX_BATCH_SIZE, MAX_STARTER_INK,
+        MAX_STARTER_PACKS, NUM_BADGE_IDS, PACK_ADVENTURER, PACK_DEGEN, PACK_EXPLORER,
+        POST_SEASON_DURATION_SECS, PackStash, PendingForgeCommit, PendingPackCommit, PlayerState,
+        SEASON_DAYS, SEASON_DURATION_SECS, SECONDS_PER_DAY, ShowcaseGrid, ShowcaseSlot,
+        WILDCARD_PROJECT, WILDCARD_SHAPE, combine_holder_mult_bps,
+        compute_effective_faucet_holder_bps, compute_next_season_week_streak, decode_badge_id,
         effective_holder_bps, empty_pending_forge_commit, empty_pending_pack_commit,
         encode_badge_id, get_inscribe_cost, get_pack_cost, is_wildcard_id,
     };
@@ -1166,7 +1167,9 @@ pub mod LootShowcase {
             let mut state = self.player_states.read(player);
             assert(!state.aligned, 'Player already aligned');
             assert(!self.claimed_evm_addresses.read(evm_address), 'EVM wallet already claimed');
-            assert(mult_bps >= 10000 && mult_bps <= 25000, 'Invalid holder multiplier');
+            assert(
+                mult_bps >= 10000 && mult_bps <= HOLDER_MULT_CAP_BPS, 'Invalid holder multiplier',
+            );
             self.assert_starter_reward_caps(starter_ink, starter_exp, starter_adv, starter_deg);
 
             let chain_id = get_tx_info().unbox().chain_id;
@@ -1228,7 +1231,9 @@ pub mod LootShowcase {
                 !self.claimed_starknet_addresses.read(starknet_wallet),
                 'Starknet wallet already claimed',
             );
-            assert(mult_bps >= 10000 && mult_bps <= 25000, 'Invalid holder multiplier');
+            assert(
+                mult_bps >= 10000 && mult_bps <= HOLDER_MULT_CAP_BPS, 'Invalid holder multiplier',
+            );
             self.assert_starter_reward_caps(starter_ink, starter_exp, starter_adv, starter_deg);
 
             // Verify Merkle proof BEFORE calling external SRC6 wallet (blocks arbitrary calls)
@@ -1285,6 +1290,10 @@ pub mod LootShowcase {
             let mut state = self.player_states.read(player);
             assert(state.last_claim_day < day, 'Already claimed today');
 
+            if state.first_claim_day == 0 {
+                state.first_claim_day = day;
+            }
+            let next_checkins: u8 = state.total_checkins + 1;
             let next_streak = compute_next_season_week_streak(
                 state.current_streak, state.last_claim_day, day,
             );
@@ -1294,9 +1303,13 @@ pub mod LootShowcase {
             } else {
                 raw_streak_pct
             };
-            let holder_bps: u64 = effective_holder_bps(state).into();
+            let base_holder_bps = effective_holder_bps(state);
+            let eff_holder_bps: u64 = compute_effective_faucet_holder_bps(
+                base_holder_bps, state.first_claim_day, next_checkins,
+            )
+                .into();
             let total_mult_bps: u64 =
-                holder_bps + streak_bonus_pct * 100 + state.calendar_boost_pct.into() * 100;
+                eff_holder_bps + streak_bonus_pct * 100 + state.calendar_boost_pct.into() * 100;
             let faucet_base = (BASE_FAUCET_INK * total_mult_bps) / 10000;
 
             let showcase_yield = calculate_claimable_yield(self.showcase_grids.read(player));
@@ -1305,6 +1318,7 @@ pub mod LootShowcase {
             state.ink_balance += total_claimed;
             state.last_claim_day = day;
             state.current_streak = next_streak;
+            state.total_checkins = next_checkins;
             self.player_states.write(player, state);
 
             self.emit(FaucetClaimed { player, day, streak: next_streak, total_claimed });
@@ -1316,29 +1330,28 @@ pub mod LootShowcase {
             self.acquire_reentrancy_lock();
             let player = get_caller_address();
             self.assert_season_active_for(player);
-            let cur_day = self.current_season_day_for(player);
             assert(day >= 1 && day <= CALENDAR_DAYS, 'Invalid calendar day');
-            assert(day <= cur_day, 'Calendar day locked');
 
             let mut state = self.player_states.read(player);
+            assert(day <= state.total_checkins, 'Calendar day locked');
             let bit = self.pow2_u64(day - 1);
             assert((state.calendar_claimed_mask & bit) == 0, 'Already claimed calendar day');
 
-            if day == 3 || day == 9 || day == 15 || day == 21 || day == 27 {
+            if day == 2 || day == 5 || day == 9 || day == 14 || day == 22 {
                 state.calendar_boost_pct += 5;
-            } else if day == 6 || day == 24 {
+            } else if day == 3 || day == 11 {
                 let mut stash = self.pack_stashes.read(player);
                 stash.adventurer_packs += 1;
                 self.pack_stashes.write(player, stash);
-            } else if day == 18 || day == 39 {
+            } else if day == 8 || day == 28 {
                 let mut stash = self.pack_stashes.read(player);
                 stash.explorer_packs += 2;
                 self.pack_stashes.write(player, stash);
-            } else if day == 33 {
+            } else if day == 15 {
                 let mut stash = self.pack_stashes.read(player);
                 stash.degen_packs += 1;
                 self.pack_stashes.write(player, stash);
-            } else if day == 12 {
+            } else if day == 6 {
                 let wc_id = encode_badge_id(4, WILDCARD_PROJECT, WILDCARD_SHAPE);
                 self.add_badge_balance(player, wc_id, 1);
                 self
@@ -1351,7 +1364,7 @@ pub mod LootShowcase {
                             value: 1,
                         },
                     );
-            } else if day == 30 {
+            } else if day == 12 {
                 let wc_id = encode_badge_id(3, WILDCARD_PROJECT, WILDCARD_SHAPE);
                 self.add_badge_balance(player, wc_id, 1);
                 self
@@ -1364,7 +1377,7 @@ pub mod LootShowcase {
                             value: 1,
                         },
                     );
-            } else if day == 36 {
+            } else if day == 18 {
                 let wc_id = encode_badge_id(2, WILDCARD_PROJECT, WILDCARD_SHAPE);
                 self.add_badge_balance(player, wc_id, 1);
                 self
