@@ -193,6 +193,14 @@
         "type": "core::integer::u8"
       },
       {
+        "name": "first_claim_day",
+        "type": "core::integer::u8"
+      },
+      {
+        "name": "total_checkins",
+        "type": "core::integer::u8"
+      },
+      {
         "name": "calendar_claimed_mask",
         "type": "core::integer::u64"
       },

@@ -525,12 +525,12 @@ async function main() {
   record('gameplay', 'commit_open_packs pack_type = 9', await sim([C('commit_open_packs', [9n, 1n, 255n])]), { revert: 'Invalid pack type' });
   record('gameplay', 'commit_open_packs Explorer bias = 4', await sim([C('commit_open_packs', [0n, 1n, 4n])]), { revert: 'Invalid shape bias' });
   record('gameplay', 'commit_open_packs Degen bias = 16', await sim([C('commit_open_packs', [2n, 1n, 16n])]), { revert: 'Invalid project bias' });
-  record('gameplay', 'commit_open_packs Adventurer bias = 0', await sim([C('commit_open_packs', [1n, 1n, 0n])]), { revert: 'Adventurer pack is unbiased' });
+  record('gameplay', 'commit_open_packs Adventurer bias = 16', await sim([C('commit_open_packs', [1n, 1n, 16n])]), { revert: 'Invalid project bias' });
   record('gameplay', 'commit_open_packs with no packs', await sim([C('commit_open_packs', [2n, 1n, 255n])]), { revert: 'Insufficient Degen packs' });
   record('gameplay', 'claim_calendar_day(0)', await sim([C('claim_calendar_day', [0n])]), { revert: 'Invalid calendar day' });
   record('gameplay', 'claim_calendar_day(41)', await sim([C('claim_calendar_day', [41n])]), { revert: 'Invalid calendar day' });
   record('gameplay', 'claim_calendar_day(40) (future)', await sim([C('claim_calendar_day', [40n])]), { revert: day >= 40n ? undefined : 'Calendar day locked' });
-  record('gameplay', 'claim_calendar_day twice', await sim([C('claim_calendar_day', [1n]), C('claim_calendar_day', [1n])]), { revert: 'Already claimed calendar day' });
+  record('gameplay', 'claim_calendar_day twice', await sim([C('claim_daily_faucet'), C('claim_calendar_day', [1n]), C('claim_calendar_day', [1n])]), { revert: 'Already claimed calendar day' });
   record('gameplay', 'claim_daily_faucet twice same day', await sim([C('claim_daily_faucet'), C('claim_daily_faucet')]), { revert: 'Already claimed today' });
   record('gameplay', 'forge_badges id 325', await sim([C('forge_badges', [325n, 256n, 256n])]), { revert: 'Invalid badge id' });
   record('gameplay', 'forge_badges T1 inputs', await sim([C('forge_badges', [0n, 0n, 0n])]), { revert: 'T1 cannot be forged' });
@@ -614,7 +614,7 @@ async function main() {
   console.log(`\n7b. Cross-check on primary RPC (${RPC_URL}) via starknet_estimateFee`);
   const fee = (calls) => estimateFee(me, calls);
   record('estimateFee', 'buy_packs pack_type = 3', await fee([C('buy_packs', [3n, 1n])]), { revert: 'Invalid pack type' });
-  record('estimateFee', 'commit_open_packs Adventurer bias = 0', await fee([C('commit_open_packs', [1n, 1n, 0n])]), { revert: 'Adventurer pack is unbiased' });
+  record('estimateFee', 'commit_open_packs Adventurer bias = 16', await fee([C('commit_open_packs', [1n, 1n, 16n])]), { revert: 'Invalid project bias' });
   record('estimateFee', 'safe_transfer_from id = 65536', await fee([C('safe_transfer_from', [me.address, other.address, ...u256(65536), ...u256(0), 0n])]), { revert: 'Invalid badge id' });
   record('estimateFee', 'forge_batch truncated array', await fee([C('forge_batch', [3n, 256n, 256n, 256n])]), { revert: 'Failed to deserialize' });
   record('estimateFee', 'set_starknet_eligibility_merkle_root (non-owner)', await fee([C('set_starknet_eligibility_merkle_root', [1n])]), { revert: 'Only owner' });
